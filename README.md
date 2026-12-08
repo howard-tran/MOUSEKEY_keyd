@@ -1,13 +1,32 @@
- A simple keyd map
- + F1       -> Left mouse button (down while held, up on release; tap = click)
- + F2       -> Right mouse button (down while held, up on release; tap = click)
- + F3       -> scroll down (repeats while held)
- + F4       -> scroll up (repeats while held)
- + shift+F3 -> scroll right (repeats while held)
- + shift+F4 -> scroll left (repeats while held)
 
- Mouse events are injected via evdev (/dev/uinput), no xdotool.
+# About
 
- Why keyd ? Its a keyboard daemon at kernel level.
- When you press a key, keyd consume it before your application.
- Using `xbindkeys` is simpler but in certain case you have to remove keyboard shortcut in your application.
+This project has 2 branchs (2 folders)
++ `mouse_click`
+  + You can move your mouse using your trackpad. Click and scroll will be handled by Function key.
+  + For best experience, disable scrolling and tap-to-click from your OS's trackpad setting.
++ `mouse_full`
+  + Mouse click + scroll is handled by Function key.
+  + Mouse move is handled by numpad, toggle by numlock.
+
+# Architecture
+
+`keyd` is a well known virtual keyboard daemon for linux, the best alternative to Window's Autohotkey. When `keyd` is installed your system has a new virtual keyboard device.
+Use `keyd` as a virtual keyboard device to map keystroke then listen to layer changes event from `keyd listen` process.
+
+# `mouse_click` mode
+
+| Key | Action |
+|-----|--------|
+| `F1` | Left button — held while key held, released on key up |
+| `F2` | Right button — held while key held, released on key up |
+| `F3` | Scroll down — one notch on press, repeats while held |
+| `F4` | Scroll up — one notch on press, repeats while held |
+| `Shift+F3` | Scroll right — repeats while held |
+| `Shift+F4` | Scroll left — repeats while held |
+
+This mode has an unexpected functionality on KDE plasma desktop: while the mouse is moving, you can't scroll. This is a great feature to save your attention. This behavior happen due to different devices of each mouse event. `keyd` does not support mapping mouse move event, as a result we have mouse move and mouse scroll happened in different devices. This will depends your desktop OS, how it handle physical signals from different devices.
+
+# Is this a vibe coding project ?
+
+No!

@@ -73,7 +73,7 @@ SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
 # Hold-to-repeat timing for scroll (seconds).
 SCROLL_REPEAT_DELAY = 0.3       # wait before the first repeat notch
-SCROLL_REPEAT_INTERVAL = 0.06   # then one notch per interval
+SCROLL_REPEAT_INTERVAL = 0.05   # then one notch per interval
 SCROLL_REPEAT_SPEED = 0.5       # When repeat
 
 CAPABILITIES = {
@@ -131,7 +131,7 @@ class VirtualMouse:
             if stop.wait(SCROLL_REPEAT_DELAY):
                 return
             while not stop.wait(SCROLL_REPEAT_INTERVAL):
-                self.scroll(amount, horizontal)
+                self.scroll(SCROLL_REPEAT_SPEED, horizontal)
 
         self._scroll_thread = threading.Thread(target=loop, daemon=True)
         self._scroll_thread.start()
