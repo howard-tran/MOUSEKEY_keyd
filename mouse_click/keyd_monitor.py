@@ -40,7 +40,10 @@ virtual mouse (/dev/uinput), no xdotool needed:
 Because button down/up follow the layer enter/exit, a quick tap is a
 normal click and holding the key drags (select, move windows, ...).
 Scroll binds repeat too: one notch on key down, then continuous scrolling
-while the key stays held.
+while the key stays held. Scrolling is emitted as REL_WHEEL_HI_RES /
+REL_HWHEEL_HI_RES (120 units = one detent) so repeat ticks of half a
+detent scroll smoothly; a plain REL_WHEEL/REL_HWHEEL event is sent
+alongside whole detents for legacy clients.
 
 Access: the daemon socket /var/run/keyd.socket is root:keyd and creating
 the virtual mouse needs /dev/uinput, so either run with sudo or join the
@@ -73,12 +76,16 @@ SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
 # Hold-to-repeat timing for scroll (seconds).
 SCROLL_REPEAT_DELAY = 0.3       # wait before the first repeat notch
-SCROLL_REPEAT_INTERVAL = 0.05   # then one notch per interval
-SCROLL_REPEAT_SPEED = 0.5       # When repeat
+SCROLL_REPEAT_INTERVAL = 0.06   # then one notch per interval
+SCROLL_REPEAT_SPEED = 0.6       # detents per repeat tick (fractional = smooth)
+
+# Hi-res wheel unit: 120 units = one detent (REL_WHEEL_HI_RES convention).
+HI_RES = 120
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
-    e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL],
+    e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
+               e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES],
 }
 
 
@@ -115,10 +122,19 @@ class VirtualMouse:
         self._emit(e.EV_KEY, btn, 0)   # release
 
     def scroll(self, amount, horizontal=False):
-        print("[SCROLLING DEBUG]")
-        """amount > 0 = up/right, amount < 0 = down/left."""
-        axis = e.REL_HWHEEL if horizontal else e.REL_WHEEL
-        self._emit(e.EV_REL, axis, amount)
+        """amount is in detents; > 0 = up/right, amount < 0 = down/left.
+
+        Fractional detents (e.g. SCROLL_REPEAT_SPEED = 0.5) go out only as
+        hi-res events, so repeat scrolling stays smooth instead of being
+        truncated to zero. Whole detents also emit the classic REL_WHEEL /
+        REL_HWHEEL event, matching real wheel hardware and keeping legacy
+        clients that ignore hi-res working.
+        """
+        if horizontal:
+            _wheel, hi_wheel = e.REL_HWHEEL, e.REL_HWHEEL_HI_RES
+        else:
+            _wheel, hi_wheel = e.REL_WHEEL, e.REL_WHEEL_HI_RES
+        self._emit(e.EV_REL, hi_wheel, round(amount * HI_RES))
 
     def scroll_hold(self, amount, horizontal=False):
         """One notch now, then keep scrolling until scroll_release()."""
@@ -131,7 +147,7 @@ class VirtualMouse:
             if stop.wait(SCROLL_REPEAT_DELAY):
                 return
             while not stop.wait(SCROLL_REPEAT_INTERVAL):
-                self.scroll(SCROLL_REPEAT_SPEED, horizontal)
+                self.scroll(SCROLL_REPEAT_SPEED * amount, horizontal)
 
         self._scroll_thread = threading.Thread(target=loop, daemon=True)
         self._scroll_thread.start()
@@ -155,10 +171,10 @@ class DryRunMouse:
         print(f"[dry] button up btn={btn}")
 
     def scroll(self, amount, horizontal=False):
-        print(f"[dry] scroll {'HWHEEL' if horizontal else 'WHEEL'} {amount:+d}")
+        print(f"[dry] scroll {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
 
     def scroll_hold(self, amount, horizontal=False):
-        print(f"[dry] scroll hold {'HWHEEL' if horizontal else 'WHEEL'} {amount:+d}")
+        print(f"[dry] scroll hold {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
 
     def scroll_release(self):
         print("[dry] scroll stop")
