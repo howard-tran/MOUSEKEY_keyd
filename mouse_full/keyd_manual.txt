@@ -1,0 +1,86 @@
+
+# A layer defined what happen in a layer
+# All layer is parallel!
+# Most recent active layer override behavior, thats it!
+
+# This is how keyd compute layer
+
+# numpad layer
+layer::L_kp1 {}
+layer::L_kp2 {}
+layer::L_kp3 {}
+layer::L_kp4 {}
+layer::L_kp5 {}
+layer::L_kp6 {}
+layer::L_kp7 {}
+layer::L_kp8 {}
+layer::L_kp9 {}
+layer::L_kp0 {}
+layer::L_kpdot {}
+layer::L_kpslash {}
+layer::L_kpasterisk {}
+layer::L_kpminus {}
+layer::L_kpplus {}
+layer::L_kpenter {}
+
+# mouse click layer
+layer::L_F1 {}
+layer::L_F2 {}
+layer::L_F3 {}
+layer::L_F4 {}
+layer::L_S_F3 {}
+layer::L_S_F4 {}
+
+# what happen under main layer
+layer::main {
+    f1            call   layer(L_F1)
+    f2            call   layer(L_F2)
+    f3            call   layer(L_F3)
+    f4            call   layer(L_F4)
+
+    numlock       call    togglem(L_NUMLOCK, numlock)
+
+    # NumLock off (default) -> handled by the python listener
+    kp1           call    layer(L_kp1)
+    kp2           call    layer(L_kp2)
+    kp3           call    layer(L_kp3)
+    kp4           call    layer(L_kp4)
+    kp5           call    layer(L_kp5)
+    kp6           call    layer(L_kp6)
+    kp7           call    layer(L_kp7)
+    kp8           call    layer(L_kp8)
+    kp9           call    layer(L_kp9)
+    kp0           call    layer(L_kp0)
+    kpdot         call    layer(L_kpdot)
+    kpslash       call    layer(L_kpslash)
+    kpasterisk    call    layer(L_kpasterisk)
+    kpminus       call    layer(L_kpminus)
+    kpplus        call    layer(L_kpplus)
+    kpenter       call    layer(L_kpenter)
+}
+
+# override f3 f4
+layer::shift {
+    f3    call    layer(L_S_F3)
+    f4    call    layer(L_S_F4)
+}
+
+# override the numpad
+layer::numlock {
+    kp1           call    kp1
+    kp2           call    kp2
+    kp3           call    kp3
+    kp4           call    kp4
+    kp5           call    kp5
+    kp6           call    kp6
+    kp7           call    kp7
+    kp8           call    kp8
+    kp9           call    kp9
+    kp0           call    kp0
+    kpdot         call    kpdot
+    kpslash       call    kpslash
+    kpasterisk    call    kpasterisk
+    kpminus       call    kpminus
+    kpplus        call    kpplus
+    kpenter       call    kpenter
+}
