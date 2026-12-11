@@ -83,71 +83,79 @@ SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 # --- tunables loaded from mouse_key.yaml -----------------------------------
 # A tiny YAML subset reader (no PyYAML): nested `key: value` mappings,
 # '#' comments, and int/float/bool/string scalars.
-def _strip_comment(text):
-    """Drop an unquoted trailing '#' comment."""
-    quote = None
-    for i, ch in enumerate(text):
-        if quote is not None:
-            if ch == quote:
-                quote = None
-        elif ch in "'\"":
-            quote = ch
-        elif ch == "#":
-            return text[:i]
-    return text
+class YamlLoader:
+    """Minimal YAML subset reader for mouse_key.yaml (no PyYAML).
 
-
-def _scalar(text):
-    """Coerce a YAML scalar: quoted string, bool, int, float, or plain text."""
-    text = text.strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
-        return text[1:-1]
-    low = text.lower()
-    if low in ("true", "false"):
-        return low == "true"
-    for cast in (int, float):
-        try:
-            return cast(text)
-        except ValueError:
-            pass
-    return text
-
-
-def load_yaml(path):
-    """Read the YAML subset used by mouse_key.yaml. Returns nested dicts.
-
-    Indentation (spaces) opens a nested mapping after a `key:` with no value;
-    tabs are rejected so mixed indentation cannot silently mis-nest.
+    Nested `key: value` mappings by space indentation, '#' comments, and
+    int/float/bool/string scalars. Tabs are rejected so mixed indentation
+    cannot silently mis-nest.
     """
-    root = {}
-    stack = [(-1, root)]                  # (indent, mapping) chain
-    with open(path, encoding="utf-8") as fh:
-        for lineno, raw in enumerate(fh, 1):
-            line = raw.rstrip("\n")
-            body = _strip_comment(line).rstrip()
-            if not body.strip():
-                continue
-            lead = body[:len(body) - len(body.lstrip())]
-            if "\t" in lead:
-                raise ValueError(f"line {lineno}: indentation must use spaces")
-            indent = len(lead)
-            body = body.strip()
-            key, sep, value = body.partition(":")
-            if not sep or not key.strip():
-                raise ValueError(f"line {lineno}: expected 'key: value'")
-            key, value = key.strip(), value.strip()
-            while stack and indent <= stack[-1][0]:
-                stack.pop()
-            if not stack:
-                raise ValueError(f"line {lineno}: unexpected indentation")
-            parent = stack[-1][1]
-            if value:
-                parent[key] = _scalar(value)
-            else:
-                child = {}
-                parent[key] = child
-                stack.append((indent, child))
-    return root
+
+    def __init__(self, path):
+        self.path = path
+        self.root = {}
+        self._stack = [(-1, self.root)]    # (indent, mapping) chain
+
+    def load(self):
+        with open(self.path, encoding="utf-8") as fh:
+            for lineno, raw in enumerate(fh, 1):
+                self._parse_line(lineno, raw.rstrip("\n"))
+        return self.root
+
+    def _parse_line(self, lineno, line):
+        body = self._strip_comment(line).rstrip()
+        if not body.strip():
+            return
+        lead = body[:len(body) - len(body.lstrip())]
+        if "\t" in lead:
+            raise ValueError(f"line {lineno}: indentation must use spaces")
+        indent = len(lead)
+        body = body.strip()
+        key, sep, value = body.partition(":")
+        if not sep or not key.strip():
+            raise ValueError(f"line {lineno}: expected 'key: value'")
+        key, value = key.strip(), value.strip()
+        while self._stack and indent <= self._stack[-1][0]:
+            self._stack.pop()
+        if not self._stack:
+            raise ValueError(f"line {lineno}: unexpected indentation")
+        parent = self._stack[-1][1]
+        if value:
+            parent[key] = self._scalar(value)
+        else:
+            child = {}
+            parent[key] = child
+            self._stack.append((indent, child))
+
+    @staticmethod
+    def _strip_comment(text):
+        """Drop an unquoted trailing '#' comment."""
+        quote = None
+        for i, ch in enumerate(text):
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            elif ch in "'\"":
+                quote = ch
+            elif ch == "#":
+                return text[:i]
+        return text
+
+    @staticmethod
+    def _scalar(text):
+        """Coerce a YAML scalar: quoted string, bool, int, float, or plain text."""
+        text = text.strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+            return text[1:-1]
+        low = text.lower()
+        if low in ("true", "false"):
+            return low == "true"
+        for cast in (int, float):
+            try:
+                return cast(text)
+            except ValueError:
+                pass
+        return text
 
 
 def _load_mouse_key():
@@ -161,7 +169,7 @@ def _load_mouse_key():
         raise SystemExit("cannot find mouse_key.yaml next to the script or "
                          f"in the current directory ({os.getcwd()})")
     try:
-        return load_yaml(path)
+        return YamlLoader(path).load()
     except (OSError, ValueError) as exc:
         raise SystemExit(f"cannot load {path}: {exc}")
 
