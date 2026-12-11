@@ -37,13 +37,21 @@ virtual mouse (/dev/uinput), no xdotool needed:
     F3      -> scroll down      F4      -> scroll up
     S_F3    -> scroll right     S_F4    -> scroll left   (shift MOUSE_BUTTONS)
 
-Numpad movement is toggled by numlock (see keyd.conf): while numlock is on
-the keypad keeps its normal digits, while it is off this script turns the
-keypad's tile keys into pointer movement -- one step on key down, then
-continuous movement while the key stays MOUSE_BUTTONS:
+Pointer movement is a toggle layer (see keyd.conf): alt+f12 (left or right
+Alt) toggles MOUSE_ARROW, which turns the arrow keys into pointer movement -- one step on
+key down, then continuous movement while the key stays down:
 
-    kp1 -> move left  (x - dx)      kp3 -> move right (x + dx)
-    kp2 -> move down  (y + dy)      kp5 -> move up    (y - dy)
+    left  -> move left  (x - dx)    right -> move right (x + dx)
+    down  -> move down  (y + dy)    up    -> move up    (y - dy)
+
+Holding shift moves the pointer at a faster step (DX_FAST / DY_FAST):
+
+    shift+left -> move left (-50)   shift+right -> move right (+50)
+    shift+down -> move down (+50)   shift+up    -> move up    (-50)
+
+If the listener stops while MOUSE_ARROW is still toggled on, it asks keyd to
+reload its config on the way out (keyd has no IPC call to toggle a layer),
+so the arrow keys are never left swallowed by a dead listener.
 
 Because button down/up follow the layer enter/exit, a quick tap is a
 normal click and holding the key drags (select, move windows, ...).
@@ -61,13 +69,17 @@ groups:
 
 Test the parser without the daemon or /dev/uinput (dry run, no events sent):
 
-    printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+L_kp1\\n' | ./keyd_monitor.py --stdin
+    printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+L_left\\n' | ./keyd_monitor.py --stdin
 """
 
 import re
 import subprocess
 import sys
 import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
 
 from evdev import UInput, ecodes as e
 
@@ -82,6 +94,10 @@ MOUSE_BUTTONS = {
 # Layers that keep scrolling while the key is MOUSE_BUTTONS.
 SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
+# Layer toggled by alt+f12 (see keyd.conf). The listener does not act on it
+# while running; it only tracks it so it can toggle it back off on exit.
+TOGGLE_LAYER = "MOUSE_ARROW"
+
 # Hold-to-repeat timing for scroll (seconds).
 SCROLL_REPEAT_DELAY = 0.3       # wait before the first repeat notch
 SCROLL_REPEAT_INTERVAL = 0.06   # then one notch per interval
@@ -90,20 +106,28 @@ SCROLL_REPEAT_SPEED = 0.6       # detents per repeat tick (fractional = smooth)
 # Hi-res wheel unit: 120 units = one detent (REL_WHEEL_HI_RES convention).
 HI_RES = 120
 
-# One-step pointer movement for the numpad (screen coordinates: +y is down).
+# One-step pointer movement for the arrow keys (screen coordinates: +y is down).
+# Shift+arrow uses the fast step; keyd scopes those bindings to the
+# [MOUSE_ARROW+shift] composite layer and emits L_S_left etc. (see keyd.conf).
 DX = 10
 DY = 10
+DX_FAST = 150
+DY_FAST = 150
 MOVES = {
-    "kp1": (-DX, 0),    # left
-    "kp3": (+DX, 0),    # right
-    "kp2": (0, +DY),    # down
-    "kp5": (0, -DY),    # up
+    "left":    (-DX, 0),
+    "right":   (+DX, 0),
+    "down":    (0, +DY),
+    "up":      (0, -DY),
+    "S_left":  (-DX_FAST, 0),
+    "S_right": (+DX_FAST, 0),
+    "S_down":  (0, +DY_FAST),
+    "S_up":    (0, -DY_FAST),
 }
 
-# Hold-to-repeat timing for numpad movement (seconds), same shape as scroll:
-# one step on key down, then continuous movement while the key stays MOUSE_BUTTONS.
+# Hold-to-repeat timing for pointer movement (seconds), same shape as scroll:
+# one step on key down, then continuous movement while the key stays down.
 MOVE_REPEAT_DELAY = 0.3
-MOVE_REPEAT_INTERVAL = 0.06
+MOVE_REPEAT_INTERVAL = 0.05
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
@@ -116,6 +140,8 @@ def parse_line(line):
     event = ANSI.sub("", line).strip()
     if not event or event[0] not in "+-/" or len(event) < 2:
         return None
+    if event[1:] == TOGGLE_LAYER:
+        return event[0], TOGGLE_LAYER
     if "L_" not in event:
         return None
     # Raw event = +L_F1 or +L_S_F3 (keyd names the layer L_<name>);
@@ -123,21 +149,120 @@ def parse_line(line):
     return event[0], event[3:]
 
 
+class KEY_STATE(Enum):
+    UP = "+"
+    DOWN = "-"
+
+
+class REPEAT_TYPE(Enum):
+    SCROLL = "scroll"
+    MOVE_UP = "move_up"
+    MOVE_DOWN = "move_down"
+    MOVE_LEFT = "move_left"
+    MOVE_RIGHT = "move_right"
+    NONE = "none"
+
+    @classmethod
+    def from_name(cls, name):
+        match name:
+            case "left" | "S_left":   return cls.MOVE_LEFT
+            case "right" | "S_right": return cls.MOVE_RIGHT
+            case "down" | "S_down":   return cls.MOVE_DOWN
+            case "up" | "S_up":       return cls.MOVE_UP
+            case _:                   return cls.NONE
+
+
+@dataclass
+class REPEAT_EVENT:
+    key_state: KEY_STATE
+    type: REPEAT_TYPE
+    callback: Callable[[], None]
+    start_at: float = 0.0
+
+
+class Repeater:
+    """A message queue drained by one loop thread at a fixed interval.
+
+    A DOWN event repeats every tick once its delay has elapsed. An UP event
+    cancels every queued event of its own type that sits before it in the
+    queue; events added after it (a fresh hold) are left alone.
+    """
+
+    def __init__(self, repeat_interval, ui):
+        self.events: list[REPEAT_EVENT] = []
+        self.repeat_interval = repeat_interval
+        self._stop = threading.Event()
+        self.thread = threading.Thread(
+            target=self.thread_callback, daemon=True
+        )
+        self.ui = ui
+        self._lock = threading.Lock()        # queue is shared by both threads
+
+    def add_event(self, event: REPEAT_EVENT, delay=0.0):
+        event.start_at = time.monotonic() + delay
+        with self._lock:
+            self.events.append(event)
+
+    def thread_callback(self):
+        while not self._stop.wait(self.repeat_interval):
+            self.tick()
+
+    def tick(self):
+        now = time.monotonic()
+        with self._lock:
+            # Apply releases in order: drop the UP marker and every earlier
+            # event of its type, keep anything queued after it.
+            kept = []
+            for ev in self.events:
+                if ev.key_state == KEY_STATE.UP:
+                    if ev.type != REPEAT_TYPE.NONE:
+                        kept = [k for k in kept if k.type != ev.type]
+                    continue
+                kept.append(ev)
+            self.events = kept
+            due = [ev for ev in kept
+                   if ev.type != REPEAT_TYPE.NONE and now >= ev.start_at]
+
+        looped = False
+        for ev in due:
+            ev.callback()
+            looped = True
+        if looped:
+            self.ui.syn()                    # one SYN for the whole tick
+
+    def start(self):
+        self.thread.start()
+
+    def shutdown(self):
+        self._stop.set()
+
+
+class ScrollRepeater(Repeater):
+    def __init__(self, ui):
+        super().__init__(SCROLL_REPEAT_INTERVAL, ui)
+
+
+class MouseMoveRepeater(Repeater):
+    def __init__(self, ui):
+        super().__init__(MOVE_REPEAT_INTERVAL, ui)
+
+
 class VirtualMouse:
     """Thin wrapper around one uinput virtual mouse device."""
 
     def __init__(self, ui):
         self._ui = ui
-        self._lock = threading.Lock()
-        self._scroll_stop = None
-        self._scroll_thread = None
-        self._move_stops = {}                # layer name -> Event
-        self._move_threads = {}              # layer name -> Thread
+        self.scroll_repeater = ScrollRepeater(ui)
+        self.move_repeater = MouseMoveRepeater(ui)
+        self.scroll_repeater.start()
+        self.move_repeater.start()
 
     def _emit(self, ev_type, code, value):
-        with self._lock:                     # main thread + repeat thread
-            self._ui.write(ev_type, code, value)
-            self._ui.syn()
+        self._ui.write(ev_type, code, value)
+        self._ui.syn()
+
+    def _emit_no_syn(self, ev_type, code, value):
+        self._ui.write(ev_type, code, value)
 
     def button_down(self, btn=e.BTN_LEFT):
         self._emit(e.EV_KEY, btn, 1)   # press
@@ -148,81 +273,86 @@ class VirtualMouse:
     def scroll(self, amount, horizontal=False):
         """amount is in detents; > 0 = up/right, amount < 0 = down/left.
 
-        Fractional detents (e.g. SCROLL_REPEAT_SPEED = 0.5) go out only as
+        Fractional detents (e.g. SCROLL_REPEAT_SPEED = 0.6) go out only as
         hi-res events, so repeat scrolling stays smooth instead of being
-        truncated to zero. Whole detents also emit the classic REL_WHEEL /
-        REL_HWHEEL event, matching real wheel hardware and keeping legacy
-        clients that ignore hi-res working.
+        truncated to zero. No syn here: the repeater ticks one SYN per loop.
         """
         if horizontal:
-            _wheel, hi_wheel = e.REL_HWHEEL, e.REL_HWHEEL_HI_RES
+            hi_wheel = e.REL_HWHEEL_HI_RES
         else:
-            _wheel, hi_wheel = e.REL_WHEEL, e.REL_WHEEL_HI_RES
-        self._emit(e.EV_REL, hi_wheel, round(amount * HI_RES))
+            hi_wheel = e.REL_WHEEL_HI_RES
+        self._emit_no_syn(e.EV_REL, hi_wheel, round(amount * HI_RES))
 
     def move(self, dx, dy):
-        """Relative pointer move in pixels (+y is down)."""
+        """Relative pointer move in pixels (+y is down). No syn (see scroll)."""
         if dx:
-            self._emit(e.EV_REL, e.REL_X, dx)
+            self._emit_no_syn(e.EV_REL, e.REL_X, dx)
         if dy:
-            self._emit(e.EV_REL, e.REL_Y, dy)
+            self._emit_no_syn(e.EV_REL, e.REL_Y, dy)
 
     def scroll_hold(self, amount, horizontal=False):
         """One notch now, then keep scrolling until scroll_release()."""
         self.scroll_release()
         self.scroll(amount, horizontal)
-        stop = threading.Event()
-        self._scroll_stop = stop
-
-        def loop():
-            if stop.wait(SCROLL_REPEAT_DELAY):
-                return
-            while not stop.wait(SCROLL_REPEAT_INTERVAL):
-                self.scroll(SCROLL_REPEAT_SPEED * amount, horizontal)
-
-        self._scroll_thread = threading.Thread(target=loop, daemon=True)
-        self._scroll_thread.start()
+        self._ui.syn()
+        self.scroll_repeater.add_event(
+            REPEAT_EVENT(
+                KEY_STATE.DOWN,
+                REPEAT_TYPE.SCROLL,
+                lambda: self.scroll(amount * SCROLL_REPEAT_SPEED, horizontal),
+            ),
+            delay=SCROLL_REPEAT_DELAY,
+        )
 
     def scroll_release(self):
-        if self._scroll_stop is not None:
-            self._scroll_stop.set()
-        if self._scroll_thread is not None:
-            self._scroll_thread.join(timeout=0.5)
-        self._scroll_stop = None
-        self._scroll_thread = None
+        self.scroll_repeater.add_event(
+            REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.SCROLL, lambda: None)
+        )
 
     def move_hold(self, name, dx, dy):
         """One step now, then keep moving until move_release(name).
 
-        Keyed by layer name so pressing several keypad keys (e.g. kp2+kp3)
-        keeps independent repeaters running for a diagonal.
+        Each direction is its own REPEAT_TYPE, so pressing several keypad
+        keys (e.g. down+right) keeps the repeats running together as a diagonal.
         """
         self.move_release(name)
         self.move(dx, dy)
-        stop = threading.Event()
-        self._move_stops[name] = stop
-
-        def loop():
-            if stop.wait(MOVE_REPEAT_DELAY):
-                return
-            while not stop.wait(MOVE_REPEAT_INTERVAL):
-                self.move(dx, dy)
-
-        thread = threading.Thread(target=loop, daemon=True)
-        self._move_threads[name] = thread
-        thread.start()
+        self._ui.syn()
+        self.move_repeater.add_event(
+            REPEAT_EVENT(
+                KEY_STATE.DOWN,
+                REPEAT_TYPE.from_name(name),
+                lambda: self.move(dx, dy),
+            ),
+            delay=MOVE_REPEAT_DELAY,
+        )
 
     def move_release(self, name):
-        stop = self._move_stops.pop(name, None)
-        thread = self._move_threads.pop(name, None)
-        if stop is not None:
-            stop.set()
-        if thread is not None:
-            thread.join(timeout=0.5)
+        self.move_repeater.add_event(
+            REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.from_name(name), lambda: None)
+        )
 
     def move_release_all(self):
-        for name in list(self._move_stops):
+        for name in MOVES:
             self.move_release(name)
+
+    def close(self):
+        self.scroll_repeater.shutdown()
+        self.move_repeater.shutdown()
+
+    def reset_keyd_layers(self):
+        """Clear keyd's toggled layers.
+
+        keyd has no IPC call for 'toggle <layer>', but `keyd reload` rebuilds
+        every keyboard from the config, which drops all toggled layers. Root
+        is required (and already needed for /dev/uinput).
+        """
+        subprocess.run(
+            ["keyd", "reload"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
 
 
 class DryRunMouse:
@@ -255,6 +385,9 @@ class DryRunMouse:
     def move_release_all(self):
         print("[dry] move stop all")
 
+    def reset_keyd_layers(self):
+        print("[dry] keyd reload (clear toggled layers)")
+
 
 def on_layer_enter(mouse: VirtualMouse, name):
     """if/else dispatch -- one branch per binding. Returns a label or None."""
@@ -276,7 +409,7 @@ def on_layer_enter(mouse: VirtualMouse, name):
     elif name == "S_F4":                          # shift+f4
         mouse.scroll_hold(-1, horizontal=True)    # negative = left
         return "scroll left (hold)"
-    elif name in MOVES:                           # numpad, numlock off
+    elif name in MOVES:                           # MOUSE_ARROW toggle on
         dx, dy = MOVES[name]
         mouse.move_hold(name, dx, dy)
         return f"move ({dx:+d}, {dy:+d}) hold"
@@ -299,7 +432,8 @@ def on_layer_exit(mouse, name):
 
 
 def run(source, mouse):
-    MOUSE_BUTTONS = set()                             # button layers currently down
+    active_layers = set()                             # layers currently down
+    toggled_layers = set()                            # keyd toggle layers on
     try:
         for line in source:
             print(f"[RAW] {line}")
@@ -307,18 +441,24 @@ def run(source, mouse):
             if not ev:
                 continue
             kind, name = ev
+            if name == TOGGLE_LAYER:
+                if kind == "+":
+                    toggled_layers.add(name)
+                elif kind == "-":
+                    toggled_layers.discard(name)
+                print(f"[toggle] {kind}{name}")
+                continue
             if kind == "+":
-                if name in MOUSE_BUTTONS:             # already down: keep it that way
+                if name in active_layers:             # already down: keep it that way
                     continue
                 action = on_layer_enter(mouse, name)
                 if action:
-                    if name in MOUSE_BUTTONS:
-                        MOUSE_BUTTONS.add(name)
+                    active_layers.add(name)
                     print(f"[action] +{name} -> {action}")
                 else:
                     print(f"[ignore] +{name}")
             elif kind == "-":
-                MOUSE_BUTTONS.discard(name)
+                active_layers.discard(name)
                 action = on_layer_exit(mouse, name)
                 if action:
                     print(f"[action] -{name} -> {action}")
@@ -329,8 +469,18 @@ def run(source, mouse):
         # stream dies mid-hold.
         mouse.scroll_release()
         mouse.move_release_all()
-        for name in sorted(MOUSE_BUTTONS):
+        for name in sorted(active_layers):
             on_layer_exit(mouse, name)
+        # If the listener dies while MOUSE_ARROW is toggled on, keyd keeps
+        # swallowing the arrow keys. Switch the layer back off so the
+        # keyboard is usable again.
+        if toggled_layers:
+            reset = getattr(mouse, "reset_keyd_layers", None)
+            if reset is not None:
+                reset()
+        close = getattr(mouse, "close", None)
+        if close is not None:
+            close()
 
 
 def main():
