@@ -100,21 +100,118 @@ SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 # while running; it only tracks it so it can toggle it back off on exit.
 TOGGLE_LAYER = "MOUSE_ARROW"
 
+# --- tunables loaded from mouse_key.yaml -----------------------------------
+# A tiny YAML subset reader (no PyYAML): nested `key: value` mappings,
+# '#' comments, and int/float/bool/string scalars.
+def _strip_comment(text):
+    """Drop an unquoted trailing '#' comment."""
+    quote = None
+    for i, ch in enumerate(text):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#":
+            return text[:i]
+    return text
+
+
+def _scalar(text):
+    """Coerce a YAML scalar: quoted string, bool, int, float, or plain text."""
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    low = text.lower()
+    if low in ("true", "false"):
+        return low == "true"
+    for cast in (int, float):
+        try:
+            return cast(text)
+        except ValueError:
+            pass
+    return text
+
+
+def load_yaml(path):
+    """Read the YAML subset used by mouse_key.yaml. Returns nested dicts.
+
+    Indentation (spaces) opens a nested mapping after a `key:` with no value;
+    tabs are rejected so mixed indentation cannot silently mis-nest.
+    """
+    root = {}
+    stack = [(-1, root)]                  # (indent, mapping) chain
+    with open(path, encoding="utf-8") as fh:
+        for lineno, raw in enumerate(fh, 1):
+            line = raw.rstrip("\n")
+            body = _strip_comment(line).rstrip()
+            if not body.strip():
+                continue
+            lead = body[:len(body) - len(body.lstrip())]
+            if "\t" in lead:
+                raise ValueError(f"line {lineno}: indentation must use spaces")
+            indent = len(lead)
+            body = body.strip()
+            key, sep, value = body.partition(":")
+            if not sep or not key.strip():
+                raise ValueError(f"line {lineno}: expected 'key: value'")
+            key, value = key.strip(), value.strip()
+            while stack and indent <= stack[-1][0]:
+                stack.pop()
+            if not stack:
+                raise ValueError(f"line {lineno}: unexpected indentation")
+            parent = stack[-1][1]
+            if value:
+                parent[key] = _scalar(value)
+            else:
+                child = {}
+                parent[key] = child
+                stack.append((indent, child))
+    return root
+
+
+def _load_mouse_key():
+    candidates = (
+        "./mouse_key.yaml",               # launcher pushd's here
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "mouse_key.yaml"),
+    )
+    path = next((p for p in candidates if os.path.exists(p)), None)
+    if path is None:
+        raise SystemExit("cannot find mouse_key.yaml next to the script or "
+                         f"in the current directory ({os.getcwd()})")
+    try:
+        return load_yaml(path)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"cannot load {path}: {exc}")
+
+
+def _need(mapping, key):
+    try:
+        return mapping[key]
+    except KeyError:
+        raise SystemExit(f"mouse_key.yaml: missing '{key}'")
+
+
+CONFIG = _load_mouse_key()
+_scroll = _need(CONFIG, "scroll")
+_move = _need(CONFIG, "move")
+
 # Hold-to-repeat timing for scroll (seconds).
-SCROLL_REPEAT_DELAY = 0.3       # wait before the first repeat notch
-SCROLL_REPEAT_INTERVAL = 0.06   # then one notch per interval
-SCROLL_REPEAT_SPEED = 0.6       # detents per repeat tick (fractional = smooth)
+SCROLL_REPEAT_DELAY = float(_need(_scroll, "repeat_delay"))
+SCROLL_REPEAT_INTERVAL = float(_need(_scroll, "repeat_interval"))
+SCROLL_REPEAT_SPEED = float(_need(_scroll, "repeat_speed"))
 
 # Hi-res wheel unit: 120 units = one detent (REL_WHEEL_HI_RES convention).
-HI_RES = 120
+HI_RES = int(_need(_scroll, "hi_res"))
 
 # One-step pointer movement for the arrow keys (screen coordinates: +y is down).
 # Shift+arrow uses the fast step; keyd scopes those bindings to the
 # [MOUSE_ARROW+shift] composite layer and emits L_S_left etc. (see keyd.conf).
-DX = 10
-DY = 10
-DX_FAST = 150
-DY_FAST = 150
+DX = int(_need(_move, "step_x"))
+DY = int(_need(_move, "step_y"))
+DX_FAST = int(_need(_move, "fast_step_x"))
+DY_FAST = int(_need(_move, "fast_step_y"))
 MOVES = {
     "left":    (-DX, 0),
     "right":   (+DX, 0),
@@ -128,9 +225,9 @@ MOVES = {
 
 # Hold-to-repeat timing for pointer movement (seconds), same shape as scroll:
 # one step on key down, then continuous movement while the key stays down.
-MOVE_REPEAT_DELAY = 0.3
-MOVE_REPEAT_INTERVAL = 0.05
-MOVE_FAST_REPEAT_INTERVAL = 0.5
+MOVE_REPEAT_DELAY = float(_need(_move, "repeat_delay"))
+MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
+MOVE_FAST_REPEAT_INTERVAL = float(_need(_move, "fast_repeat_interval"))
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
@@ -249,6 +346,9 @@ class MouseMoveRepeater(Repeater):
     def __init__(self, ui):
         super().__init__(MOVE_REPEAT_INTERVAL, ui)
 
+class MouseMoveFastRepeater(Repeater):
+    def __init__(self, ui):
+        super().__init__(MOVE_FAST_REPEAT_INTERVAL, ui)
 
 class VirtualMouse:
     """Thin wrapper around one uinput virtual mouse device."""
@@ -257,8 +357,15 @@ class VirtualMouse:
         self._ui = ui
         self.scroll_repeater = ScrollRepeater(ui)
         self.move_repeater = MouseMoveRepeater(ui)
+        self.move_fast_repeater = MouseMoveFastRepeater(ui)
         self.scroll_repeater.start()
         self.move_repeater.start()
+        self.move_fast_repeater.start()
+
+    def _move_repeater_for(self, name):
+        """S_* (shift+arrow) repeats on its own repeater at the fast interval."""
+        return (self.move_fast_repeater if name.startswith("S_")
+                else self.move_repeater)
 
     def _emit(self, ev_type, code, value):
         self._ui.write(ev_type, code, value)
@@ -321,7 +428,7 @@ class VirtualMouse:
         self.move_release(name)
         self.move(dx, dy)
         self._ui.syn()
-        self.move_repeater.add_event(
+        self._move_repeater_for(name).add_event(
             REPEAT_EVENT(
                 KEY_STATE.DOWN,
                 REPEAT_TYPE.from_name(name),
@@ -331,7 +438,7 @@ class VirtualMouse:
         )
 
     def move_release(self, name):
-        self.move_repeater.add_event(
+        self._move_repeater_for(name).add_event(
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.from_name(name), lambda: None)
         )
 
@@ -342,6 +449,7 @@ class VirtualMouse:
     def close(self):
         self.scroll_repeater.shutdown()
         self.move_repeater.shutdown()
+        self.move_fast_repeater.shutdown()
 
     def reset_keyd_layers(self):
         """Blank keyd's config, then reload to drop every layer/toggle.
@@ -466,13 +574,16 @@ def run(source, mouse):
             if not ev:
                 continue
             kind, name = ev
-            if name == TOGGLE_LAYER:
-                if kind == "+":
-                    toggled_layers.add(name)
-                elif kind == "-":
-                    toggled_layers.discard(name)
-                print(f"[toggle] {kind}{name}")
-                continue
+            if kind == "+":
+                toggled_layers.add(name)
+            elif kind == "-":
+                # Toggling MOUSE_ARROW off clicks where the pointer landed.
+                if name == TOGGLE_LAYER:
+                    mouse.button_down(e.BTN_LEFT)
+                    mouse.button_up(e.BTN_LEFT)
+                toggled_layers.discard(name)
+            print(f"[toggle] {kind}{name}")
+
             if kind == "+":
                 if name in active_layers:             # already down: keep it that way
                     continue

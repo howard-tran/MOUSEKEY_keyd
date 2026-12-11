@@ -1,0 +1,8 @@
+# mouse_click/keyd_monitor.py tunables.
+# Loaded by the built-in mini YAML reader; restart the monitor after editing.
+
+scroll:
+  repeat_delay: 0.3       # wait before the first repeat notch (seconds)
+  repeat_interval: 0.06   # then one notch per interval (seconds)
+  repeat_speed: 0.6       # detents per repeat tick (fractional = smooth)
+  hi_res: 120             # 120 units = one detent (REL_WHEEL_HI_RES)
