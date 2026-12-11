@@ -12,12 +12,16 @@ def parse_line(_):
     return "", ""
 
 def run(source, mouse):
-
+    side_effects = []
     for line in source:
         ev = parse_line(line)
         kind, name = ev
         if kind == "+": pass
         elif kind == "-":
             if name == TOGGLE_LAYER:
-                mouse.button_down(e.BTN_LEFT)
-                mouse.button_up(e.BTN_LEFT)
+                def side_effect_fun():
+                    mouse.button_down(e.BTN_LEFT)
+                    mouse.button_up(e.BTN_LEFT)
+
+                side_effects.append(side_effects)
+        

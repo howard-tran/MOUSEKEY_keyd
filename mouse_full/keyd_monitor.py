@@ -45,10 +45,13 @@ key down, then continuous movement while the key stays down:
     left  -> move left  (x - dx)    right -> move right (x + dx)
     down  -> move down  (y + dy)    up    -> move up    (y - dy)
 
-Holding shift moves the pointer at a faster step (DX_FAST / DY_FAST):
+Shift and ctrl are detected from the keyd modifier layer events
+(+shift / +control), not from separate keyd layers. The step is fixed at
+key down and the same step keeps repeating while the key is held:
 
-    shift+left -> move left (-50)   shift+right -> move right (+50)
-    shift+down -> move down (+50)   shift+up    -> move up    (-50)
+    arrow             -> step     (DX / DY)
+    shift+arrow       -> fast     (DX_FAST / DY_FAST)
+    shift+ctrl+arrow  -> fastest  (DX_FASTEST / DY_FASTEST)
 
 If the listener stops while MOUSE_ARROW is still toggled on, it asks keyd to
 reload its config on the way out (keyd has no IPC call to toggle a layer),
@@ -214,28 +217,41 @@ SCROLL_REPEAT_SPEED = float(_need(_scroll, "repeat_speed"))
 HI_RES = int(_need(_scroll, "hi_res"))
 
 # One-step pointer movement for the arrow keys (screen coordinates: +y is down).
-# Shift+arrow uses the fast step; keyd scopes those bindings to the
-# [MOUSE_ARROW+shift] composite layer and emits L_S_left etc. (see keyd.conf).
+# keyd emits L_left/L_right/L_up/L_down regardless of modifiers; shift/control
+# are read from the modifier layer events and pick the step here.
 DX = int(_need(_move, "step_x"))
 DY = int(_need(_move, "step_y"))
 DX_FAST = int(_need(_move, "fast_step_x"))
 DY_FAST = int(_need(_move, "fast_step_y"))
+DX_FASTEST = int(_need(_move, "fastest_step_x"))
+DY_FASTEST = int(_need(_move, "fastest_step_y"))
 MOVES = {
-    "left":    (-DX, 0),
-    "right":   (+DX, 0),
-    "down":    (0, +DY),
-    "up":      (0, -DY),
-    "S_left":  (-DX_FAST, 0),
-    "S_right": (+DX_FAST, 0),
-    "S_down":  (0, +DY_FAST),
-    "S_up":    (0, -DY_FAST),
+    "left":  (-DX, 0),
+    "right": (+DX, 0),
+    "down":  (0, +DY),
+    "up":    (0, -DY),
 }
+FAST_MOVES = {
+    "left":  (-DX_FAST, 0),
+    "right": (+DX_FAST, 0),
+    "down":  (0, +DY_FAST),
+    "up":    (0, -DY_FAST),
+}
+FASTEST_MOVES = {
+    "left":  (-DX_FASTEST, 0),
+    "right": (+DX_FASTEST, 0),
+    "down":  (0, +DY_FASTEST),
+    "up":    (0, -DY_FASTEST),
+}
+
+# Modifier layers `keyd listen` reports (without the L_ prefix), used to pick
+# the step size at key down.
+MOD_LAYERS = {"shift", "control"}
 
 # Hold-to-repeat timing for pointer movement (seconds), same shape as scroll:
 # one step on key down, then continuous movement while the key stays down.
 MOVE_REPEAT_DELAY = float(_need(_move, "repeat_delay"))
 MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
-MOVE_FAST_REPEAT_INTERVAL = float(_need(_move, "fast_repeat_interval"))
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
@@ -250,6 +266,8 @@ def parse_line(line):
         return None
     if event[1:] == TOGGLE_LAYER:
         return event[0], TOGGLE_LAYER
+    if event[1:] in MOD_LAYERS:              # +shift, -control, ...
+        return event[0], event[1:]
     if "L_" not in event:
         return None
     # Raw event = +L_F1 or +L_S_F3 (keyd names the layer L_<name>);
@@ -273,11 +291,11 @@ class REPEAT_TYPE(Enum):
     @classmethod
     def from_name(cls, name):
         match name:
-            case "left" | "S_left":   return cls.MOVE_LEFT
-            case "right" | "S_right": return cls.MOVE_RIGHT
-            case "down" | "S_down":   return cls.MOVE_DOWN
-            case "up" | "S_up":       return cls.MOVE_UP
-            case _:                   return cls.NONE
+            case "left":  return cls.MOVE_LEFT
+            case "right": return cls.MOVE_RIGHT
+            case "down":  return cls.MOVE_DOWN
+            case "up":    return cls.MOVE_UP
+            case _:       return cls.NONE
 
 
 @dataclass
@@ -354,9 +372,6 @@ class MouseMoveRepeater(Repeater):
     def __init__(self, ui):
         super().__init__(MOVE_REPEAT_INTERVAL, ui)
 
-class MouseMoveFastRepeater(Repeater):
-    def __init__(self, ui):
-        super().__init__(MOVE_FAST_REPEAT_INTERVAL, ui)
 
 class VirtualMouse:
     """Thin wrapper around one uinput virtual mouse device."""
@@ -365,15 +380,23 @@ class VirtualMouse:
         self._ui = ui
         self.scroll_repeater = ScrollRepeater(ui)
         self.move_repeater = MouseMoveRepeater(ui)
-        self.move_fast_repeater = MouseMoveFastRepeater(ui)
         self.scroll_repeater.start()
         self.move_repeater.start()
-        self.move_fast_repeater.start()
+        self._mods = set()                     # shift/control layers down
 
-    def _move_repeater_for(self, name):
-        """S_* (shift+arrow) repeats on its own repeater at the fast interval."""
-        return (self.move_fast_repeater if name.startswith("S_")
-                else self.move_repeater)
+    def set_modifier(self, name, active):
+        """Track a modifier layer so move_hold can pick the step size."""
+        if active:
+            self._mods.add(name)
+        else:
+            self._mods.discard(name)
+
+    def _move_steps(self, name):
+        if "control" in self._mods and "shift" in self._mods:
+            return FASTEST_MOVES[name]
+        if "shift" in self._mods:
+            return FAST_MOVES[name]
+        return MOVES[name]
 
     def _emit(self, ev_type, code, value):
         self._ui.write(ev_type, code, value)
@@ -427,16 +450,18 @@ class VirtualMouse:
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.SCROLL, lambda: None)
         )
 
-    def move_hold(self, name, dx, dy):
+    def move_hold(self, name):
         """One step now, then keep moving until move_release(name).
 
-        Each direction is its own REPEAT_TYPE, so pressing several keypad
-        keys (e.g. down+right) keeps the repeats running together as a diagonal.
+        The step (normal/fast/fastest) is picked from the modifier layers
+        down at key down and stays fixed for the whole hold. Each direction
+        is its own REPEAT_TYPE, so holding two keys moves diagonally.
         """
+        dx, dy = self._move_steps(name)
         self.move_release(name)
         self.move(dx, dy)
         self._ui.syn()
-        self._move_repeater_for(name).add_event(
+        self.move_repeater.add_event(
             REPEAT_EVENT(
                 KEY_STATE.DOWN,
                 REPEAT_TYPE.from_name(name),
@@ -446,7 +471,7 @@ class VirtualMouse:
         )
 
     def move_release(self, name):
-        self._move_repeater_for(name).add_event(
+        self.move_repeater.add_event(
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.from_name(name), lambda: None)
         )
 
@@ -457,7 +482,6 @@ class VirtualMouse:
     def close(self):
         self.scroll_repeater.shutdown()
         self.move_repeater.shutdown()
-        self.move_fast_repeater.shutdown()
 
     def reset_keyd_layers(self):
         """Blank keyd's config, then reload to drop every layer/toggle.
@@ -496,6 +520,9 @@ class VirtualMouse:
 class DryRunMouse:
     """Stand-in for --stdin testing: prints instead of touching /dev/uinput."""
 
+    def __init__(self):
+        self._mods = set()
+
     def button_down(self, btn=e.BTN_LEFT):
         print(f"[dry] button down btn={btn}")
 
@@ -508,13 +535,26 @@ class DryRunMouse:
     def move(self, dx, dy):
         print(f"[dry] move REL_X {dx:+d} REL_Y {dy:+d}")
 
+    def set_modifier(self, name, active):
+        if active:
+            self._mods.add(name)
+        else:
+            self._mods.discard(name)
+        print(f"[dry] modifier {name} {'on' if active else 'off'}")
+
     def scroll_hold(self, amount, horizontal=False):
         print(f"[dry] scroll hold {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
 
     def scroll_release(self):
         print("[dry] scroll stop")
 
-    def move_hold(self, name, dx, dy):
+    def move_hold(self, name):
+        if "control" in self._mods and "shift" in self._mods:
+            dx, dy = FASTEST_MOVES[name]
+        elif "shift" in self._mods:
+            dx, dy = FAST_MOVES[name]
+        else:
+            dx, dy = MOVES[name]
         print(f"[dry] move hold {name} REL_X {dx:+d} REL_Y {dy:+d}")
 
     def move_release(self, name):
@@ -551,9 +591,8 @@ def on_layer_enter(mouse: VirtualMouse, name):
         mouse.scroll_hold(-1, horizontal=True)    # negative = left
         return "scroll left (hold)"
     elif name in MOVES:                           # MOUSE_ARROW toggle on
-        dx, dy = MOVES[name]
-        mouse.move_hold(name, dx, dy)
-        return f"move ({dx:+d}, {dy:+d}) hold"
+        mouse.move_hold(name)
+        return f"move {name} hold"
     return None
 
 
@@ -582,13 +621,16 @@ def run(source, mouse):
             if not ev:
                 continue
             kind, name = ev
+            if name in MOD_LAYERS:            # track shift/control for steps
+                mouse.set_modifier(name, kind == "+")
+                continue
             if kind == "+":
                 toggled_layers.add(name)
             elif kind == "-":
-                # Toggling MOUSE_ARROW off clicks where the pointer landed.
-                if name == TOGGLE_LAYER:
-                    mouse.button_down(e.BTN_LEFT)
-                    mouse.button_up(e.BTN_LEFT)
+                # # Toggling MOUSE_ARROW off clicks where the pointer landed.
+                # if name == TOGGLE_LAYER:
+                #     mouse.button_down(e.BTN_LEFT)
+                #     mouse.button_up(e.BTN_LEFT)
                 toggled_layers.discard(name)
             print(f"[toggle] {kind}{name}")
 

@@ -10,8 +10,9 @@ scroll:
 move:
   step_x: 13              # one arrow-key step (screen coordinates, +y is down)
   step_y: 13
-  fast_step_x: 133        # shift+arrow step
-  fast_step_y: 133
+  fast_step_x: 33        # shift+arrow step
+  fast_step_y: 33
+  fastest_step_x: 53
+  fastest_step_y: 53
   repeat_delay: 0.3       # wait before the first repeat step (seconds)
-  repeat_interval: 0.023  # then one step per interval while held
-  fast_repeat_interval: 0.18   # shift+arrow repeat interval
+  repeat_interval: 0.043  # then one step per interval while held
