@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""keyd_monitor.py -- react to keyd layer events (`keyd listen`) with if/else.
+"""
+keyd_monitor.py -- react to keyd layer events (`keyd listen`) with if/else.
 
 `keyd listen` streams layer changes from the keyd daemon (one line each,
 from keyd/src/daemon.c on_layer_change):
@@ -72,6 +73,7 @@ Test the parser without the daemon or /dev/uinput (dry run, no events sent):
     printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+L_left\\n' | ./keyd_monitor.py --stdin
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -128,6 +130,7 @@ MOVES = {
 # one step on key down, then continuous movement while the key stays down.
 MOVE_REPEAT_DELAY = 0.3
 MOVE_REPEAT_INTERVAL = 0.05
+MOVE_FAST_REPEAT_INTERVAL = 0.5
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
@@ -341,12 +344,31 @@ class VirtualMouse:
         self.move_repeater.shutdown()
 
     def reset_keyd_layers(self):
-        """Clear keyd's toggled layers.
+        """Blank keyd's config, then reload to drop every layer/toggle.
 
-        keyd has no IPC call for 'toggle <layer>', but `keyd reload` rebuilds
-        every keyboard from the config, which drops all toggled layers. Root
-        is required (and already needed for /dev/uinput).
+        Writing reset.conf over /etc/keyd/default.conf and asking keyd to
+        rebuild every keyboard from that now-empty config clears all toggled
+        layers (keyd has no IPC call for 'toggle <layer>'). Root is required
+        (and already needed for /dev/uinput).
         """
+        candidates = (
+            "./reset.conf",                       # launcher pushd's here
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "reset.conf"),
+        )
+        reset_conf = next((p for p in candidates if os.path.exists(p)), None)
+        if reset_conf is None:
+            print("cannot find reset.conf; leaving keyd config unchanged",
+                  file=sys.stderr)
+        else:
+            try:
+                # Equivalent to: cat ./reset.conf > /etc/keyd/default.conf
+                with open(reset_conf, "rb") as src, \
+                        open("/etc/keyd/default.conf", "wb") as dst:
+                    dst.write(src.read())
+            except OSError as exc:
+                print(f"cannot write keyd reset config: {exc}",
+                      file=sys.stderr)
         subprocess.run(
             ["keyd", "reload"],
             stdout=subprocess.DEVNULL,
@@ -386,7 +408,10 @@ class DryRunMouse:
         print("[dry] move stop all")
 
     def reset_keyd_layers(self):
-        print("[dry] keyd reload (clear toggled layers)")
+        print("[dry] cat reset.conf > /etc/keyd/default.conf + keyd reload")
+
+    def close(self):
+        pass
 
 
 def on_layer_enter(mouse: VirtualMouse, name):
@@ -471,14 +496,11 @@ def run(source, mouse):
         mouse.move_release_all()
         for name in sorted(active_layers):
             on_layer_exit(mouse, name)
-        # If the listener dies while MOUSE_ARROW is toggled on, keyd keeps
-        # swallowing the arrow keys. Switch the layer back off so the
-        # keyboard is usable again.
-        if toggled_layers:
-            reset = getattr(mouse, "reset_keyd_layers", None)
-            if reset is not None:
-                reset()
+        # Remove anyway, no check toggled_layers
+        reset = getattr(mouse, "reset_keyd_layers", None)
         close = getattr(mouse, "close", None)
+        if reset is not None:
+            reset()
         if close is not None:
             close()
 
