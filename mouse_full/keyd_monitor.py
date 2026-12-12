@@ -5,7 +5,7 @@ keyd_monitor.py -- react to keyd layer events (`keyd listen`) with if/else.
 `keyd listen` streams layer changes from the keyd daemon (one line each,
 from keyd/src/daemon.c on_layer_change):
 
-    +NAME   layer entered     (e.g. a `layer(NAME)` key MOUSE_BUTTONS down)
+    +NAME   layer entered     (e.g. a `layer(NAME)` key held down)
     -NAME   layer exited      (key released)
     /NAME   layout layer switched (current layout also sent at startup)
 
@@ -33,37 +33,70 @@ use layer() for hold-only, overload(layer, action) for tap+hold):
 and this script maps the layer events to mouse actions through one evdev
 virtual mouse (/dev/uinput), no xdotool needed:
 
-    F1 MOUSE_BUTTONS -> left button down, release -> left button up (tap = click)
-    F2 MOUSE_BUTTONS -> right button down, release -> right button up (tap = click)
+    F1 held -> left button down, release -> left button up (tap = click)
+    F2 held -> right button down, release -> right button up (tap = click)
     F3      -> scroll down      F4      -> scroll up
-    S_F3    -> scroll right     S_F4    -> scroll left   (shift MOUSE_BUTTONS)
+    S_F3    -> scroll right     S_F4    -> scroll left   (shift held)
 
-Pointer movement is a toggle layer (see keyd.conf): alt+f12 (left or right
-Alt) toggles MOUSE_ARROW, which turns the arrow keys into pointer movement -- one step on
-key down, then continuous movement while the key stays down:
+Pointer movement is a toggle layer (see keyd.conf): alt+f1 (left or right
+Alt; keyd binds right Alt as the altgr layer) toggles MOUSE_ARROW, which
+turns the arrow keys into pointer movement -- one step on key down, then
+continuous movement while the key stays down:
 
     left  -> move left  (x - dx)    right -> move right (x + dx)
     down  -> move down  (y + dy)    up    -> move up    (y - dy)
 
-Shift and ctrl are detected from the keyd modifier layer events
-(+shift / +control), not from separate keyd layers. The step is fixed at
-key down and the same step keeps repeating while the key is held:
+Each direction is its own repeat type, so holding two arrows moves
+diagonally. Shift and ctrl are read from keyd's modifier layer events
+(+shift / +control), not from separate movement layers. The step is chosen
+from the modifiers down at key down and stays fixed for the whole hold:
 
-    arrow             -> step     (DX / DY)
-    shift+arrow       -> fast     (DX_FAST / DY_FAST)
-    shift+ctrl+arrow  -> fastest  (DX_FASTEST / DY_FASTEST)
+    arrow             -> step     (step_x / step_y)
+    shift+arrow       -> fast     (fast_step_x / fast_step_y)
+    shift+ctrl+arrow  -> fastest  (fastest_step_x / fastest_step_y)
 
-If the listener stops while MOUSE_ARROW is still toggled on, it asks keyd to
-reload its config on the way out (keyd has no IPC call to toggle a layer),
-so the arrow keys are never left swallowed by a dead listener.
+Changing modifiers mid-hold does not change the repeating step; release and
+press the arrow again to pick a different speed. While MOUSE_ARROW is on the
+arrow keys belong to the listener, so they no longer navigate or scroll.
+Pressing alt+f1 again toggles the layer off.
 
 Because button down/up follow the layer enter/exit, a quick tap is a
 normal click and holding the key drags (select, move windows, ...).
 Scroll binds repeat too: one notch on key down, then continuous scrolling
-while the key stays MOUSE_BUTTONS. Scrolling is emitted as REL_WHEEL_HI_RES /
+while the key stays held. Scrolling is emitted as REL_WHEEL_HI_RES /
 REL_HWHEEL_HI_RES (120 units = one detent) so repeat ticks of half a
 detent scroll smoothly; a plain REL_WHEEL/REL_HWHEEL event is sent
 alongside whole detents for legacy clients.
+
+Tunables live in mouse_key.yaml next to this script (or in the current
+directory) and are read at startup through a small built-in YAML subset
+reader, so PyYAML is not required:
+
+    scroll:
+      repeat_delay: 0.3       # seconds before the first repeat notch
+      repeat_interval: 0.06   # seconds between repeat notches
+      repeat_speed: 0.6       # detents per repeat tick (fractional = smooth)
+      hi_res: 120             # hi-res units per detent
+    move:
+      step_x: 10              # arrow step in pixels (+y is down)
+      step_y: 10
+      fast_step_x: 39         # shift+arrow step
+      fast_step_y: 39
+      fastest_step_x: 333     # shift+ctrl+arrow step
+      fastest_step_y: 333
+      repeat_delay: 0.3       # seconds before the first repeat step
+      repeat_interval: 0.043  # seconds between repeat steps
+
+move.fast_repeat_interval and move.fastest_repeat_interval are reserved:
+movement uses a single repeater, and speed comes from the step size, not
+from the repeat interval. Restart the monitor after editing the file.
+
+When the listener exits (Ctrl-C, closed terminal, keyd stream dies) it
+replaces /etc/keyd/default.conf with reset.conf and runs `keyd reload`, which
+clears every layer and toggle -- keyd has no IPC call to toggle a layer off.
+That guarantees the arrow keys are never left swallowed by a dead listener.
+It also removes the bindings, so re-run keyd_monitor.sh to use the mode
+again.
 
 Access: the daemon socket /var/run/keyd.socket is root:keyd and creating
 the virtual mouse needs /dev/uinput, so either run with sudo or join the
@@ -73,7 +106,8 @@ groups:
 
 Test the parser without the daemon or /dev/uinput (dry run, no events sent):
 
-    printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+L_left\\n' | ./keyd_monitor.py --stdin
+    printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+shift\\n+L_left\\n-L_left\\n-shift\\n' \\
+        | ./keyd_monitor.py --stdin
 """
 
 import os
@@ -90,22 +124,21 @@ from evdev import UInput, ecodes as e
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
-# Layers that hold a mouse button while the key is MOUSE_BUTTONS.
+# Layers that hold a mouse button while the key is held.
 MOUSE_BUTTONS = {
     "F1": e.BTN_LEFT,
     "F2": e.BTN_RIGHT,
 }
 
-# Layers that keep scrolling while the key is MOUSE_BUTTONS.
+# Layers that keep scrolling while the key is held.
 SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
-# Layer toggled by alt+f12 (see keyd.conf). The listener does not act on it
-# while running; it only tracks it so it can toggle it back off on exit.
+# Layer toggled by alt+f1 (see keyd.conf). The listener acts on the movement
+# layers L_left/L_right/L_up/L_down under it; it also tracks this name for
+# logging, and clears it on exit via reset.conf + `keyd reload`.
 TOGGLE_LAYER = "MOUSE_ARROW"
 
 # --- tunables loaded from mouse_key.yaml -----------------------------------
-# A tiny YAML subset reader (no PyYAML): nested `key: value` mappings,
-# '#' comments, and int/float/bool/string scalars.
 class YamlLoader:
     """Minimal YAML subset reader for mouse_key.yaml (no PyYAML).
 
@@ -260,7 +293,11 @@ CAPABILITIES = {
 }
 
 def parse_line(line):
-    """Return (kind, name) or None. kind: '+' enter, '-' exit, '/' layout."""
+    """Return (kind, name) or None. kind: '+' enter, '-' exit, '/' layout.
+
+    Names are the bare layer name (F1, S_F3, left, ...), the toggle layer
+    (MOUSE_ARROW), or a modifier layer (shift, control).
+    """
     event = ANSI.sub("", line).strip()
     if not event or event[0] not in "+-/" or len(event) < 2:
         return None
@@ -627,10 +664,9 @@ def run(source, mouse):
             if kind == "+":
                 toggled_layers.add(name)
             elif kind == "-":
-                # # Toggling MOUSE_ARROW off clicks where the pointer landed.
-                # if name == TOGGLE_LAYER:
-                #     mouse.button_down(e.BTN_LEFT)
-                #     mouse.button_up(e.BTN_LEFT)
+                # Auto-click on toggle-off (prompt/alt_f1.py) is disabled:
+                # toggling MOUSE_ARROW back off should not click where the
+                # pointer happened to land.
                 toggled_layers.discard(name)
             print(f"[toggle] {kind}{name}")
 
@@ -657,7 +693,9 @@ def run(source, mouse):
         mouse.move_release_all()
         for name in sorted(active_layers):
             on_layer_exit(mouse, name)
-        # Remove anyway, no check toggled_layers
+        # Clear keyd's layers unconditionally (no toggled-layer check): a
+        # stuck button or repeating scroll/move is worse than a redundant
+        # reload, and this also drops a toggled MOUSE_ARROW.
         reset = getattr(mouse, "reset_keyd_layers", None)
         close = getattr(mouse, "close", None)
         if reset is not None:

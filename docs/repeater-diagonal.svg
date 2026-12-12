@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="370"
+     viewBox="0 0 980 370" role="img" aria-labelledby="rep-title rep-desc">
+  <title id="rep-title">Diagonal pointer movement through one repeater</title>
+  <desc id="rep-desc">
+    Holding Right and Down calls move_hold for each direction, queueing one
+    DOWN event per direction in the same repeater. Every repeat interval the
+    thread drains both due events, writes REL_X and REL_Y, and sends one SYN,
+    so the pointer moves diagonally. Releasing Right queues an UP event for
+    MOVE_RIGHT only; the next tick drops that repeat while MOVE_DOWN keeps
+    moving.
+  </desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#0969da"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#8250df"/>
+    </marker>
+    <style>
+      .box     { fill:#f6f8fa; stroke:#8c959f; stroke-width:1.5; }
+      .up-box  { fill:#faf5ff; stroke:#8250df; stroke-width:1.5; }
+      .title   { font-family:Helvetica,Arial,sans-serif; font-size:15px;
+                 font-weight:600; fill:#1f2328; }
+      .up-title{ font-family:Helvetica,Arial,sans-serif; font-size:15px;
+                 font-weight:600; fill:#6639ba; }
+      .sub     { font-family:Helvetica,Arial,sans-serif; font-size:12px;
+                 fill:#59636e; }
+      .row     { font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+                 font-size:12px; fill:#1f2328; }
+      .edge    { font-family:Helvetica,Arial,sans-serif; font-size:12px;
+                 fill:#0969da; }
+      .flow    { fill:none; stroke:#0969da; stroke-width:1.8; }
+      .flow-up { fill:none; stroke:#8250df; stroke-width:1.8; }
+      .loop    { fill:none; stroke:#0969da; stroke-width:1.5;
+                 stroke-dasharray:5 4; }
+      .note    { font-family:Helvetica,Arial,sans-serif; font-size:12px;
+                 fill:#6639ba; }
+    </style>
+  </defs>
+
+  <!-- Hold two directions -->
+  <rect class="box" x="20" y="50" width="150" height="48" rx="8"/>
+  <text class="row" x="95" y="79" text-anchor="middle">+L_right</text>
+
+  <rect class="box" x="20" y="122" width="150" height="48" rx="8"/>
+  <text class="row" x="95" y="151" text-anchor="middle">+L_down</text>
+
+  <!-- move_hold adds one DOWN event per direction -->
+  <rect class="box" x="250" y="50" width="190" height="120" rx="8"/>
+  <text class="title" x="345" y="84" text-anchor="middle">move_hold(name)</text>
+  <text class="sub" x="345" y="108" text-anchor="middle">adds one DOWN event</text>
+  <text class="sub" x="345" y="124" text-anchor="middle">per direction</text>
+
+  <line class="flow" x1="170" y1="74" x2="244" y2="74" marker-end="url(#arrow)"/>
+  <line class="flow" x1="170" y1="146" x2="244" y2="146" marker-end="url(#arrow)"/>
+
+  <!-- shared repeater queue -->
+  <rect class="box" x="520" y="50" width="200" height="120" rx="8"/>
+  <text class="title" x="620" y="74" text-anchor="middle">Repeater.events</text>
+  <text class="row" x="534" y="98">DOWN MOVE_RIGHT → +dx, 0</text>
+  <text class="row" x="534" y="116">DOWN MOVE_DOWN  → 0, +dy</text>
+  <text class="sub" x="620" y="144" text-anchor="middle">one queue · one thread</text>
+
+  <line class="flow" x1="440" y1="110" x2="514" y2="110" marker-end="url(#arrow)"/>
+
+  <!-- one tick applies every due event -->
+  <rect class="box" x="790" y="50" width="170" height="120" rx="8"/>
+  <text class="title" x="875" y="74" text-anchor="middle">one tick</text>
+  <text class="row" x="804" y="98">write REL_X +dx</text>
+  <text class="row" x="804" y="116">write REL_Y +dy</text>
+  <text class="row" x="804" y="134">syn() × 1</text>
+  <text class="sub" x="875" y="156" text-anchor="middle">then sleep</text>
+
+  <line class="flow" x1="720" y1="110" x2="784" y2="110" marker-end="url(#arrow)"/>
+
+  <!-- repeat loop -->
+  <path class="loop" d="M875,170 V198 H620 V176" marker-end="url(#arrow)"/>
+  <text class="edge" x="747" y="216" text-anchor="middle">every repeat_interval</text>
+
+  <!-- Release one direction -->
+  <rect class="up-box" x="20" y="252" width="150" height="64" rx="8"/>
+  <text class="row" x="95" y="280" text-anchor="middle">-L_right</text>
+  <text class="sub" x="95" y="298" text-anchor="middle">released</text>
+
+  <rect class="box" x="250" y="252" width="190" height="64" rx="8"/>
+  <text class="title" x="345" y="280" text-anchor="middle">move_release('right')</text>
+  <text class="sub" x="345" y="298" text-anchor="middle">adds UP MOVE_RIGHT</text>
+
+  <rect class="up-box" x="520" y="252" width="200" height="64" rx="8"/>
+  <text class="up-title" x="620" y="280" text-anchor="middle">UP MOVE_RIGHT</text>
+  <text class="sub" x="620" y="298" text-anchor="middle">cancels only that type</text>
+
+  <rect class="box" x="790" y="252" width="170" height="64" rx="8"/>
+  <text class="up-title" x="875" y="274" text-anchor="middle">next tick</text>
+  <text class="sub" x="875" y="292" text-anchor="middle">MOVE_RIGHT dropped,</text>
+  <text class="sub" x="875" y="308" text-anchor="middle">MOVE_DOWN keeps moving</text>
+
+  <line class="flow-up" x1="170" y1="284" x2="244" y2="284" marker-end="url(#arrow-purple)"/>
+  <line class="flow-up" x1="440" y1="284" x2="514" y2="284" marker-end="url(#arrow-purple)"/>
+  <line class="flow-up" x1="720" y1="284" x2="784" y2="284" marker-end="url(#arrow-purple)"/>
+
+  <text class="note" x="490" y="345" text-anchor="middle">Same for -L_down: UP MOVE_DOWN drops the other direction, and movement stops.</text>
+</svg>

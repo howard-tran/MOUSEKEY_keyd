@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="240"
+     viewBox="0 0 980 240" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Mousekey architecture</title>
+  <desc id="arch-desc">
+    keyd loads keyd.conf and exposes named layers. keyd_monitor.py reads layer
+    events from keyd listen, turns them into evdev events, and writes them to a
+    uinput virtual mouse. On exit the monitor writes reset.conf over the keyd
+    config and runs keyd reload.
+  </desc>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#0969da"/>
+    </marker>
+    <style>
+      .box   { fill:#f6f8fa; stroke:#8c959f; stroke-width:1.5; }
+      .title { font-family:Helvetica,Arial,sans-serif;
+               font-size:15px; font-weight:600; fill:#1f2328; }
+      .sub   { font-family:Helvetica,Arial,sans-serif;
+               font-size:12px; fill:#59636e; }
+      .edge  { font-family:Helvetica,Arial,sans-serif;
+               font-size:12px; fill:#0969da; }
+      .flow  { fill:none; stroke:#0969da; stroke-width:1.8; }
+      .reset { fill:none; stroke:#8250df; stroke-width:1.5; stroke-dasharray:5 4; }
+      .note  { font-family:Helvetica,Arial,sans-serif;
+               font-size:12px; fill:#8250df; }
+    </style>
+  </defs>
+
+  <!-- keyd.conf -->
+  <rect class="box" x="20" y="42" width="170" height="76" rx="8"/>
+  <text class="title" x="105" y="68" text-anchor="middle">keyd.conf</text>
+  <text class="sub"   x="105" y="88" text-anchor="middle">layer bindings</text>
+
+  <!-- keyd daemon -->
+  <rect class="box" x="260" y="42" width="170" height="76" rx="8"/>
+  <text class="title" x="345" y="68" text-anchor="middle">keyd daemon</text>
+  <text class="sub"   x="345" y="88" text-anchor="middle">virtual keyboard + layers</text>
+
+  <!-- keyd_monitor.py -->
+  <rect class="box" x="510" y="42" width="200" height="76" rx="8"/>
+  <text class="title" x="610" y="68" text-anchor="middle">keyd_monitor.py</text>
+  <text class="sub"   x="610" y="88" text-anchor="middle">parse +NAME / -NAME</text>
+  <text class="sub"   x="610" y="104" text-anchor="middle">repeat queues: scroll, move</text>
+
+  <!-- virtual mouse -->
+  <rect class="box" x="780" y="42" width="170" height="76" rx="8"/>
+  <text class="title" x="865" y="68" text-anchor="middle">virtual mouse</text>
+  <text class="sub"   x="865" y="88" text-anchor="middle">/dev/uinput</text>
+
+  <!-- forward flow -->
+  <line class="flow" x1="190" y1="80" x2="254" y2="80" marker-end="url(#arrow)"/>
+  <text class="edge" x="222" y="68" text-anchor="middle">loads</text>
+
+  <line class="flow" x1="430" y1="80" x2="504" y2="80" marker-end="url(#arrow)"/>
+  <text class="edge" x="467" y="68" text-anchor="middle">keyd listen</text>
+
+  <line class="flow" x1="710" y1="80" x2="774" y2="80" marker-end="url(#arrow)"/>
+  <text class="edge" x="742" y="68" text-anchor="middle">uinput</text>
+
+  <!-- reset feedback on exit -->
+  <path class="reset" d="M610,118 V160 H345 V120" marker-end="url(#arrow)"/>
+  <text class="note" x="477" y="188" text-anchor="middle">on exit: write reset.conf over default.conf, then keyd reload</text>
+</svg>

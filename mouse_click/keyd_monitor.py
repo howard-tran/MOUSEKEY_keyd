@@ -46,6 +46,22 @@ REL_HWHEEL_HI_RES (120 units = one detent) so repeat ticks of half a
 detent scroll smoothly; a plain REL_WHEEL/REL_HWHEEL event is sent
 alongside whole detents for legacy clients.
 
+Tunables live in mouse_key.yaml next to this script (or in the current
+directory) and are read at startup through a small built-in YAML subset
+reader, so PyYAML is not required:
+
+    scroll:
+      repeat_delay: 0.3       # seconds before the first repeat notch
+      repeat_interval: 0.06   # seconds between repeat notches
+      repeat_speed: 0.6       # detents per repeat tick (fractional = smooth)
+      hi_res: 120             # hi-res units per detent
+
+Restart the monitor after editing the file. When the listener exits (Ctrl-C,
+closed terminal, keyd stream dies) it replaces /etc/keyd/default.conf with
+reset.conf and runs `keyd reload`, which clears every layer so no button is
+left stuck down. This also removes the bindings, so re-run keyd_monitor.sh
+to use the mode again.
+
 Access: the daemon socket /var/run/keyd.socket is root:keyd and creating
 the virtual mouse needs /dev/uinput, so either run with sudo or join the
 groups:
@@ -81,8 +97,6 @@ BUTTONS = {
 SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
 # --- tunables loaded from mouse_key.yaml -----------------------------------
-# A tiny YAML subset reader (no PyYAML): nested `key: value` mappings,
-# '#' comments, and int/float/bool/string scalars.
 class YamlLoader:
     """Minimal YAML subset reader for mouse_key.yaml (no PyYAML).
 
@@ -472,7 +486,8 @@ def run(source, mouse):
         mouse.scroll_release()
         for name in sorted(held):
             on_layer_exit(mouse, name)
-        # Remove anyway, no check toggled_layers
+        # Clear keyd's layers unconditionally (no toggled-layer check): a
+        # stuck scroll or button is worse than a redundant reload.
         reset = getattr(mouse, "reset_keyd_layers", None)
         close = getattr(mouse, "close", None)
         if reset is not None:
