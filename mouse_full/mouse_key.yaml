@@ -8,11 +8,13 @@ scroll:
   hi_res: 120             # 120 units = one detent (REL_WHEEL_HI_RES)
 
 move:
-  step_x: 13              # one arrow-key step (screen coordinates, +y is down)
-  step_y: 13
-  fast_step_x: 33        # shift+arrow step
-  fast_step_y: 33
-  fastest_step_x: 53
-  fastest_step_y: 53
+  step_x: 10              # one arrow-key step (screen coordinates, +y is down)
+  step_y: 10
+  fast_step_x: 39        # shift+arrow step
+  fast_step_y: 39
+  fastest_step_x: 333
+  fastest_step_y: 333
   repeat_delay: 0.3       # wait before the first repeat step (seconds)
   repeat_interval: 0.043  # then one step per interval while held
+  fast_repeat_interval: 0.023
+  fastest_repeat_interval: 0.0092
