@@ -8,6 +8,27 @@ This project has 2 branches (2 folders):
   + Same Function-key click and scroll as `mouse_click`, plus pointer movement on the arrow keys.
   + Movement is a keyd toggle layer, switched on/off with `Alt+F1`.
 
+## Table of contents
+
+- [How to use ?](#how-to-use-)
+  - [`mouse_click`](#mouse_click)
+  - [`mouse_full`](#mouse_full)
+  - [Why i made this ?](#why-i-made-this-)
+    - [Acceleration formula](#acceleration-formula)
+    - [My new approach](#my-new-approach)
+- [Requirements](#requirements)
+- [Architecture](#architecture)
+  - [File structure](#file-structure)
+  - [Repeater](#repeater)
+- [Mouse mode](#mouse-mode)
+  - [`mouse_click` mode](#mouse_click-mode)
+  - [`mouse_full` mode](#mouse_full-mode)
+    - [Click and scroll](#click-and-scroll)
+    - [Pointer movement](#pointer-movement)
+- [Use CLIs](#useful-CLIs)
+- [Testing the listener without keyd](#testing-the-listener-without-keyd)
+- [Vibe coding specs](#vibe-coding-specs)
+
 # How to use ?
 
 Each mode has a launcher that installs its keyd config, restarts keyd, and runs
@@ -234,6 +255,14 @@ For `mouse_full`, add modifier and movement lines:
 ```sh
 printf '+MOUSE_ARROW\n+shift\n+L_left\n-L_left\n-shift\n-MOUSE_ARROW\n' \
   | ./mouse_full/keyd_monitor.py --stdin
+```
+
+# Useful CLIs
+
+```sh
+keyd monitor # monitor all the key
+keyd listen # only monitor the keyd conf
+libinput debug-events # debug event
 ```
 
 # Vibe coding specs
