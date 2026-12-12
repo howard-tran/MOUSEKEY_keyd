@@ -67,8 +67,8 @@ Everything from `mouse_click`, plus pointer movement on the arrow keys.
 | `Shift+F3` / `Shift+F4` | Scroll right / left - repeats while held |
 | `Alt+F1` | Toggle pointer movement layer on/off |
 | `Arrow keys` | Move pointer one step, repeats while held |
-| `Shift+Arrow` | Move pointer with the faster step |
-| `Shift+Ctrl+Arrow` | Move pointer with the huge step (3-5 steps full screen) |
+| `Ctrl+Arrow` | Move pointer with the fast step |
+| `Ctrl+Shift+Arrow` | Move pointer with the huge step (3-5 steps full screen) |
 
 While the movement layer is on, the arrow keys move the pointer instead of the
 text caret. Two arrows held together move diagonally. The speed is picked from
@@ -237,8 +237,8 @@ The step size is chosen from the modifier layers that are down at key down and s
 | Modifiers at key down | Step |
 |-----------------------|------|
 | none | `step_x` / `step_y` |
-| `Shift` | `fast_step_x` / `fast_step_y` |
-| `Shift+Ctrl` | `fastest_step_x` / `fastest_step_y` |
+| `Ctrl` | `fast_step_x` / `fast_step_y` |
+| `Ctrl+Shift` | `fastest_step_x` / `fastest_step_y` |
 
 Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the same `scroll` block; the file is commented inline.
 

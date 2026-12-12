@@ -47,13 +47,13 @@ continuous movement while the key stays down:
     down  -> move down  (y + dy)    up    -> move up    (y - dy)
 
 Each direction is its own repeat type, so holding two arrows moves
-diagonally. Shift and ctrl are read from keyd's modifier layer events
-(+shift / +control), not from separate movement layers. The step is chosen
+diagonally. Ctrl and shift are read from keyd's modifier layer events
+(+control / +shift), not from separate movement layers. The step is chosen
 from the modifiers down at key down and stays fixed for the whole hold:
 
     arrow             -> step     (step_x / step_y)
-    shift+arrow       -> fast     (fast_step_x / fast_step_y)
-    shift+ctrl+arrow  -> fastest  (fastest_step_x / fastest_step_y)
+    ctrl+arrow        -> fast     (fast_step_x / fast_step_y)
+    ctrl+shift+arrow  -> fastest  (fastest_step_x / fastest_step_y)
 
 Changing modifiers mid-hold does not change the repeating step; release and
 press the arrow again to pick a different speed. While MOUSE_ARROW is on the
@@ -431,7 +431,7 @@ class VirtualMouse:
     def _move_steps(self, name):
         if "control" in self._mods and "shift" in self._mods:
             return FASTEST_MOVES[name]
-        if "shift" in self._mods:
+        if "control" in self._mods:
             return FAST_MOVES[name]
         return MOVES[name]
 
@@ -588,7 +588,7 @@ class DryRunMouse:
     def move_hold(self, name):
         if "control" in self._mods and "shift" in self._mods:
             dx, dy = FASTEST_MOVES[name]
-        elif "shift" in self._mods:
+        elif "control" in self._mods:
             dx, dy = FAST_MOVES[name]
         else:
             dx, dy = MOVES[name]
