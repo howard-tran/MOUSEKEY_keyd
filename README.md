@@ -84,7 +84,8 @@ the modifiers held at key down and stays fixed for that hold.
   sudo usermod -aG keyd,input $USER    # 'uinput' on some distros
   ```
 + Disable adaptive acceleration profile
-  + ![alt text](./docs/image.png)
+  + <img src="./docs/image.png" width=600>
+  <!-- + ![alt text](./docs/image.png) -->
 
 # Why i made this ?
 
