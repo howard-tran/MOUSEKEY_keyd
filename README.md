@@ -13,9 +13,9 @@ This project has 2 branches (2 folders):
 - [How to use ?](#how-to-use-)
   - [`mouse_click`](#mouse_click)
   - [`mouse_full`](#mouse_full)
-  - [Why i made this ?](#why-i-made-this-)
-    - [Acceleration formula](#acceleration-formula)
-    - [My new approach](#my-new-approach)
+- [Why i made this ?](#why-i-made-this-)
+  - [Acceleration formula](#acceleration-formula)
+  - [My new approach](#my-new-approach)
 - [Requirements](#requirements)
 - [Architecture](#architecture)
   - [File structure](#file-structure)
@@ -74,11 +74,23 @@ While the movement layer is on, the arrow keys move the pointer instead of the
 text caret. Two arrows held together move diagonally. The speed is picked from
 the modifiers held at key down and stays fixed for that hold.
 
-## Why i made this ?
+# Requirements
+
++ Linux with [`keyd`](https://github.com/rvaiya/keyd) installed and running.
++ Python 3 (the monitor uses `match`) and `python-evdev`.
++ Permission to read `/var/run/keyd.socket`, create `/dev/uinput` devices, and write `/etc/keyd/default.conf`. The launchers run the monitor with `sudo`
+  + Otherwise join the groups once and re-login:
+  ```sh
+  sudo usermod -aG keyd,input $USER    # 'uinput' on some distros
+  ```
++ Disable adaptive acceleration profile
+  + ![alt text](./docs/image.png)
+
+# Why i made this ?
 
 I get lots of thing done using vim back then in college. Vim is cool but in professional work my stack have to be expanded, i need to use many tools to get the things done. Vim help me focus because i do not have to look at cursor all the time, but learning too much shortcuts + aesthetic setup also narrow me down to only using 1 tool. The balance of both word: mouse key.
 
-### Acceleration formula
+## Acceleration formula
 
 The default mouse key on OS move based on gradual acceleration. The longer your hold the faster the speed. The lenovo trackpoint offer similiar mechanism, the harder you press the faster pointer move.
 The acceleration formula on XFCE desktop
@@ -130,20 +142,10 @@ If i want aggressive mouse move speed
 -> set accel_profile within [100, 500]
 ```
 
-### My new approach
+## My new approach
 
 The acceleration formula is beautiful dynamically but in practical use it has too much movement, which do not align with my 1st purpose trying to reduce movement navigating through my desktop environment.
 My approach: repeat move at the same pace, use modifier key (ctrl, shift) to increase the pace.
-
-# Requirements
-
-+ Linux with [`keyd`](https://github.com/rvaiya/keyd) installed and running.
-+ Python 3 (the monitor uses `match`) and `python-evdev`.
-+ Permission to read `/var/run/keyd.socket`, create `/dev/uinput` devices, and write `/etc/keyd/default.conf`. The launchers run the monitor with `sudo`
-  + Otherwise join the groups once and re-login:
-  ```sh
-  sudo usermod -aG keyd,input $USER    # 'uinput' on some distros
-  ```
 
 # Architecture
 
