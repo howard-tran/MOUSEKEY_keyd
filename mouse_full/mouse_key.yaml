@@ -12,9 +12,10 @@ move:
   step_y: 10
   fast_step_x: 39         # shift+arrow step
   fast_step_y: 39
-  fastest_step_x: 333     # shift+ctrl+arrow step
+  fastest_step_x: 333     # ctrl+arrow step
   fastest_step_y: 333
   repeat_delay: 0.3       # wait before the first repeat step (seconds)
   repeat_interval: 0.043  # then one step per interval while held
   fast_repeat_interval: 0.023       # unuse, just in case
   fastest_repeat_interval: 0.0092   # unuse, just in case
+  mouse_key: "ESC"

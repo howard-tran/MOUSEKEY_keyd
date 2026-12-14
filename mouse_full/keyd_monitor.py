@@ -17,12 +17,22 @@ use layer() for hold-only, overload(layer, action) for tap+hold):
     f2 = layer(L_F2)
     f3 = layer(L_F3)
     f4 = layer(L_F4)
+    esc = layer(L_MOUSE)          # mouse modifier (hold)
+    left  = layer(L_left)         # always swallowed, re-emitted below
+    right = layer(L_right)
+    up    = layer(L_up)
+    down  = layer(L_down)
 
     # keyd has no `shift+f3` chord syntax; shift is a layer of its own.
     [shift]
     f3 = layer(L_S_F3)
     f4 = layer(L_S_F4)
 
+    [L_MOUSE]
+    [L_left]
+    [L_right]
+    [L_up]
+    [L_down]
     [L_F1]
     [L_F2]
     [L_F3]
@@ -38,13 +48,17 @@ virtual mouse (/dev/uinput), no xdotool needed:
     F3      -> scroll down      F4      -> scroll up
     S_F3    -> scroll right     S_F4    -> scroll left   (shift held)
 
-Pointer movement is a toggle layer (see keyd.conf): alt+f1 (left or right
-Alt; keyd binds right Alt as the altgr layer) toggles MOUSE_ARROW, which
-turns the arrow keys into pointer movement -- one step on key down, then
+The arrow keys are always swallowed by keyd. While ESC is held (layer
+L_MOUSE) they become pointer movement -- one step on key down, then
 continuous movement while the key stays down:
 
     left  -> move left  (x - dx)    right -> move right (x + dx)
     down  -> move down  (y + dy)    up    -> move up    (y - dy)
+
+When ESC is not held, the listener re-emits the arrow key itself, so the
+keys navigate and scroll exactly as before. ESC is swallowed whenever it
+was used as a modifier (an arrow moved during the hold); a pure ESC tap
+still passes a normal ESC through.
 
 Each direction is its own repeat type, so holding two arrows moves
 diagonally. Shift and ctrl are read from keyd's modifier layer events
@@ -53,12 +67,12 @@ from the modifiers down at key down and stays fixed for the whole hold:
 
     arrow             -> step     (step_x / step_y)
     shift+arrow       -> fast     (fast_step_x / fast_step_y)
-    shift+ctrl+arrow  -> fastest  (fastest_step_x / fastest_step_y)
+    ctrl+arrow        -> fastest  (fastest_step_x / fastest_step_y)
 
 Changing modifiers mid-hold does not change the repeating step; release and
-press the arrow again to pick a different speed. While MOUSE_ARROW is on the
-arrow keys belong to the listener, so they no longer navigate or scroll.
-Pressing alt+f1 again toggles the layer off.
+press the arrow again to pick a different speed. The modifier key itself is
+named by move.mouse_key in mouse_key.yaml (default ESC, which keyd reports
+as the MOUSE layer).
 
 Because button down/up follow the layer enter/exit, a quick tap is a
 normal click and holding the key drags (select, move windows, ...).
@@ -82,10 +96,11 @@ reader, so PyYAML is not required:
       step_y: 10
       fast_step_x: 39         # shift+arrow step
       fast_step_y: 39
-      fastest_step_x: 333     # shift+ctrl+arrow step
+      fastest_step_x: 333     # ctrl+arrow step
       fastest_step_y: 333
       repeat_delay: 0.3       # seconds before the first repeat step
       repeat_interval: 0.043  # seconds between repeat steps
+      mouse_key: "ESC"        # held to turn the arrow keys into movement
 
 move.fast_repeat_interval and move.fastest_repeat_interval are reserved:
 movement uses a single repeater, and speed comes from the step size, not
@@ -93,7 +108,7 @@ from the repeat interval. Restart the monitor after editing the file.
 
 When the listener exits (Ctrl-C, closed terminal, keyd stream dies) it
 replaces /etc/keyd/default.conf with reset.conf and runs `keyd reload`, which
-clears every layer and toggle -- keyd has no IPC call to toggle a layer off.
+clears every layer -- keyd has no IPC call to release a held key.
 That guarantees the arrow keys are never left swallowed by a dead listener.
 It also removes the bindings, so re-run keyd_monitor.sh to use the mode
 again.
@@ -106,7 +121,8 @@ groups:
 
 Test the parser without the daemon or /dev/uinput (dry run, no events sent):
 
-    printf '+L_F1\\n-L_F1\\n+L_S_F3\\n+shift\\n+L_left\\n-L_left\\n-shift\\n' \\
+    printf '+L_F1\\n-L_F1\\n+L_MOUSE\\n+shift\\n+L_left\\n-L_left\\n-shift\\n' \\
+           '-L_MOUSE\\n+L_right\\n-L_right\\n' \\
         | ./keyd_monitor.py --stdin
 """
 
@@ -133,10 +149,9 @@ MOUSE_BUTTONS = {
 # Layers that keep scrolling while the key is held.
 SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
 
-# Layer toggled by alt+f1 (see keyd.conf). The listener acts on the movement
-# layers L_left/L_right/L_up/L_down under it; it also tracks this name for
-# logging, and clears it on exit via reset.conf + `keyd reload`.
-TOGGLE_LAYER = "MOUSE_ARROW"
+# Layer held down with the mouse modifier key (keyd.conf: esc = layer(L_MOUSE)).
+# While it is down the arrow keys move the pointer; otherwise they navigate.
+MOUSE_LAYER = "MOUSE"
 
 # --- tunables loaded from mouse_key.yaml -----------------------------------
 class YamlLoader:
@@ -278,16 +293,42 @@ FASTEST_MOVES = {
 }
 
 # Modifier layers `keyd listen` reports (without the L_ prefix), used to pick
-# the step size at key down.
-MOD_LAYERS = {"shift", "control"}
+# the step size at key down. MOUSE is the ESC-held mouse modifier.
+MOD_LAYERS = {"shift", "control", "MOUSE"}
 
 # Hold-to-repeat timing for pointer movement (seconds), same shape as scroll:
 # one step on key down, then continuous movement while the key stays down.
 MOVE_REPEAT_DELAY = float(_need(_move, "repeat_delay"))
 MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
 
+# Arrow key emitted for a move layer when the modifier layer is not held, so
+# a plain arrow press navigates instead of moving the pointer.
+MOVE_KEYS = {
+    "left":  e.KEY_LEFT,
+    "right": e.KEY_RIGHT,
+    "up":    e.KEY_UP,
+    "down":  e.KEY_DOWN,
+}
+
+# Key held to turn the arrow keys into pointer movement (move.mouse_key).
+MOUSE_KEY_ACTION = _need(_move, "mouse_key")
+MOUSE_KEY_MAP = {
+    "ESC": e.KEY_ESC,
+}
+if MOUSE_KEY_ACTION not in MOUSE_KEY_MAP:
+    raise SystemExit(
+        f"mouse_key.yaml: unsupported mouse_key '{MOUSE_KEY_ACTION}' "
+        f"(known: {', '.join(MOUSE_KEY_MAP)})"
+    )
+MOUSE_KEY = MOUSE_KEY_MAP[MOUSE_KEY_ACTION]
+
+# Layers currently held down (movement/click/scroll). The mouse modifier is
+# tracked separately in VirtualMouse._mods, like shift/control.
+active_layers: set[str] = set()
+
 CAPABILITIES = {
-    e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+    e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE,
+               e.KEY_ESC, e.KEY_LEFT, e.KEY_RIGHT, e.KEY_UP, e.KEY_DOWN],
     e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES],
 }
@@ -295,14 +336,12 @@ CAPABILITIES = {
 def parse_line(line):
     """Return (kind, name) or None. kind: '+' enter, '-' exit, '/' layout.
 
-    Names are the bare layer name (F1, S_F3, left, ...), the toggle layer
-    (MOUSE_ARROW), or a modifier layer (shift, control).
+    Names are the bare layer name (F1, S_F3, left, MOUSE, ...) or a modifier
+    layer (shift, control).
     """
     event = ANSI.sub("", line).strip()
     if not event or event[0] not in "+-/" or len(event) < 2:
         return None
-    if event[1:] == TOGGLE_LAYER:
-        return event[0], TOGGLE_LAYER
     if event[1:] in MOD_LAYERS:              # +shift, -control, ...
         return event[0], event[1:]
     if "L_" not in event:
@@ -419,17 +458,21 @@ class VirtualMouse:
         self.move_repeater = MouseMoveRepeater(ui)
         self.scroll_repeater.start()
         self.move_repeater.start()
-        self._mods = set()                     # shift/control layers down
+        self._mods = set()                     # shift/control/MOUSE down
+        self._arrow_keys_down = set()          # arrows emitted as plain keys
+        self._mouse_used = False               # ESC acted as a modifier
 
     def set_modifier(self, name, active):
         """Track a modifier layer so move_hold can pick the step size."""
         if active:
             self._mods.add(name)
+            if name == MOUSE_LAYER:
+                self._mouse_used = False       # fresh ESC hold
         else:
             self._mods.discard(name)
 
     def _move_steps(self, name):
-        if "control" in self._mods and "shift" in self._mods:
+        if "control" in self._mods:
             return FASTEST_MOVES[name]
         if "shift" in self._mods:
             return FAST_MOVES[name]
@@ -488,33 +531,57 @@ class VirtualMouse:
         )
 
     def move_hold(self, name):
-        """One step now, then keep moving until move_release(name).
+        """ESC held: move the pointer; otherwise emit the arrow key itself.
 
         The step (normal/fast/fastest) is picked from the modifier layers
         down at key down and stays fixed for the whole hold. Each direction
         is its own REPEAT_TYPE, so holding two keys moves diagonally.
         """
-        dx, dy = self._move_steps(name)
-        self.move_release(name)
-        self.move(dx, dy)
-        self._ui.syn()
-        self.move_repeater.add_event(
-            REPEAT_EVENT(
-                KEY_STATE.DOWN,
-                REPEAT_TYPE.from_name(name),
-                lambda: self.move(dx, dy),
-            ),
-            delay=MOVE_REPEAT_DELAY,
-        )
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            dx, dy = self._move_steps(name)
+            self.move_release(name)
+            self.move(dx, dy)
+            self._ui.syn()
+            self.move_repeater.add_event(
+                REPEAT_EVENT(
+                    KEY_STATE.DOWN,
+                    REPEAT_TYPE.from_name(name),
+                    lambda: self.move(dx, dy),
+                ),
+                delay=MOVE_REPEAT_DELAY,
+            )
+        else:
+            # Plain arrow: press and hold the real key, so the desktop's own
+            # auto-repeat takes over. move_release() sends the key up.
+            self._emit(e.EV_KEY, MOVE_KEYS[name], 1)
+            self._arrow_keys_down.add(name)
 
     def move_release(self, name):
         self.move_repeater.add_event(
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.from_name(name), lambda: None)
         )
+        if name in self._arrow_keys_down:
+            self._arrow_keys_down.discard(name)
+            self._emit(e.EV_KEY, MOVE_KEYS[name], 0)
 
     def move_release_all(self):
         for name in MOVES:
             self.move_release(name)
+
+    def mouse_key_release(self):
+        """ESC up without using it as a modifier: let a normal ESC tap through.
+
+        Returns True if the ESC tap was emitted, False if ESC was used as a
+        mouse modifier (an arrow layer is still down, or one was moved with
+        during this hold). Otherwise releasing ESC after a diagonal move
+        would send a stray ESC to the focused window.
+        """
+        if active_layers or self._mouse_used:
+            return False
+        self._emit(e.EV_KEY, MOUSE_KEY, 1)
+        self._emit(e.EV_KEY, MOUSE_KEY, 0)
+        return True
 
     def close(self):
         self.scroll_repeater.shutdown()
@@ -559,6 +626,8 @@ class DryRunMouse:
 
     def __init__(self):
         self._mods = set()
+        self._arrow_keys_down = set()
+        self._mouse_used = False
 
     def button_down(self, btn=e.BTN_LEFT):
         print(f"[dry] button down btn={btn}")
@@ -575,6 +644,8 @@ class DryRunMouse:
     def set_modifier(self, name, active):
         if active:
             self._mods.add(name)
+            if name == MOUSE_LAYER:
+                self._mouse_used = False
         else:
             self._mods.discard(name)
         print(f"[dry] modifier {name} {'on' if active else 'off'}")
@@ -586,19 +657,34 @@ class DryRunMouse:
         print("[dry] scroll stop")
 
     def move_hold(self, name):
-        if "control" in self._mods and "shift" in self._mods:
-            dx, dy = FASTEST_MOVES[name]
-        elif "shift" in self._mods:
-            dx, dy = FAST_MOVES[name]
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            if "control" in self._mods:
+                dx, dy = FASTEST_MOVES[name]
+            elif "shift" in self._mods:
+                dx, dy = FAST_MOVES[name]
+            else:
+                dx, dy = MOVES[name]
+            print(f"[dry] move hold {name} REL_X {dx:+d} REL_Y {dy:+d}")
         else:
-            dx, dy = MOVES[name]
-        print(f"[dry] move hold {name} REL_X {dx:+d} REL_Y {dy:+d}")
+            print(f"[dry] key {name} down (code {MOVE_KEYS[name]})")
+            self._arrow_keys_down.add(name)
 
     def move_release(self, name):
         print(f"[dry] move stop {name}")
+        if name in self._arrow_keys_down:
+            self._arrow_keys_down.discard(name)
+            print(f"[dry] key {name} up (code {MOVE_KEYS[name]})")
 
     def move_release_all(self):
         print("[dry] move stop all")
+
+    def mouse_key_release(self):
+        if active_layers or self._mouse_used:
+            return False
+        print(f"[dry] key {MOUSE_KEY_ACTION} tap"
+              f" (code {MOUSE_KEY})")
+        return True
 
     def reset_keyd_layers(self):
         print("[dry] cat reset.conf > /etc/keyd/default.conf + keyd reload")
@@ -627,14 +713,14 @@ def on_layer_enter(mouse: VirtualMouse, name):
     elif name == "S_F4":                          # shift+f4
         mouse.scroll_hold(-1, horizontal=True)    # negative = left
         return "scroll left (hold)"
-    elif name in MOVES:                           # MOUSE_ARROW toggle on
+    elif name in MOVES:                           # arrow key
         mouse.move_hold(name)
         return f"move {name} hold"
     return None
 
 
-def on_layer_exit(mouse, name):
-    """Release whatever a layer started (button up / stop scrolling)."""
+def on_layer_exit(mouse : VirtualMouse, name):
+    """Release whatever a layer started (button up / stop scrolling / key up)."""
     btn = MOUSE_BUTTONS.get(name)
     if btn is not None:
         mouse.button_up(btn)
@@ -648,9 +734,9 @@ def on_layer_exit(mouse, name):
     return None
 
 
-def run(source, mouse):
+def run(source, mouse : VirtualMouse):
+    global active_layers
     active_layers = set()                             # layers currently down
-    toggled_layers = set()                            # keyd toggle layers on
     try:
         for line in source:
             print(f"[RAW] {line}")
@@ -658,17 +744,15 @@ def run(source, mouse):
             if not ev:
                 continue
             kind, name = ev
-            if name in MOD_LAYERS:            # track shift/control for steps
+            if name in MOD_LAYERS:            # track shift/control/MOUSE
                 mouse.set_modifier(name, kind == "+")
+                if name == MOUSE_LAYER and kind == "-":
+                    if mouse.mouse_key_release():
+                        print(f"[action] -{name} -> {MOUSE_KEY_ACTION} tap")
+                    else:
+                        print(f"[action] -{name} -> modifier used, no tap")
                 continue
-            if kind == "+":
-                toggled_layers.add(name)
-            elif kind == "-":
-                # Auto-click on toggle-off (prompt/alt_f1.py) is disabled:
-                # toggling MOUSE_ARROW back off should not click where the
-                # pointer happened to land.
-                toggled_layers.discard(name)
-            print(f"[toggle] {kind}{name}")
+            print(f"[layer] {kind}{name}")
 
             if kind == "+":
                 if name in active_layers:             # already down: keep it that way
@@ -687,15 +771,15 @@ def run(source, mouse):
             else:  # '/'
                 print(f"[layout] {name}")
     finally:
-        # Never leave a button stuck down or a scroll/move repeating if the
-        # stream dies mid-hold.
+        # Never leave a button stuck down, an arrow key held, or a
+        # scroll/move repeating if the stream dies mid-hold.
         mouse.scroll_release()
         mouse.move_release_all()
         for name in sorted(active_layers):
             on_layer_exit(mouse, name)
-        # Clear keyd's layers unconditionally (no toggled-layer check): a
-        # stuck button or repeating scroll/move is worse than a redundant
-        # reload, and this also drops a toggled MOUSE_ARROW.
+        active_layers.clear()
+        # Clear keyd's layers unconditionally: a stuck button or repeating
+        # scroll/move is worse than a redundant reload.
         reset = getattr(mouse, "reset_keyd_layers", None)
         close = getattr(mouse, "close", None)
         if reset is not None:
