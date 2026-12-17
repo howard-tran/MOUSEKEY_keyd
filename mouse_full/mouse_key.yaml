@@ -8,8 +8,8 @@ scroll:
   hi_res: 120             # 120 units = one detent (REL_WHEEL_HI_RES)
 
 move:
-  step_x: 06              # one vim-key step (screen coordinates, +y is down)
-  step_y: 06
+  step_x: 04              # one vim-key step (screen coordinates, +y is down)
+  step_y: 04
   fast_step_x: 45         # shift+move step
   fast_step_y: 45
   fastest_step_x: 333     # shift+control+move step
