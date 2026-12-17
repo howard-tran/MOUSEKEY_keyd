@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="470"
+     viewBox="0 0 800 470" role="img" aria-labelledby="kb-title kb-desc">
+  <title id="kb-title">mouse_full key map</title>
+  <desc id="kb-desc">
+    Keyboard diagram with the mouse_full bindings highlighted: CapsLock
+    toggles the mouse mode and its LED mirrors it; 0 toggles a held left
+    button, minus is the left button, equal the right button; h l k j and
+    the arrow keys move the pointer (k up, j down); u i o p scroll left
+    down up right; Shift and Ctrl pick the fast and fastest step. With the
+    mode off those keys type themselves and the arrows navigate normally.
+  </desc>
+
+  <defs>
+    <style>
+      .cap    { fill:#f6f8fa; stroke:#d1d9e0; stroke-width:1.2; }
+      .toggle { fill:#fff8c5; stroke:#bf8700; stroke-width:1.6; }
+      .btn    { fill:#ffebe9; stroke:#cf222e; stroke-width:1.6; }
+      .move   { fill:#ddf4ff; stroke:#0969da; stroke-width:1.6; }
+      .scroll { fill:#dafbe1; stroke:#1a7f37; stroke-width:1.6; }
+      .mod    { fill:#f6f8fa; stroke:#8250df; stroke-width:1.6;
+                stroke-dasharray:4 3; }
+      .k    { font-family:Helvetica,Arial,sans-serif; font-size:14px;
+              font-weight:600; fill:#1f2328; text-anchor:middle; }
+      .g    { font-family:Helvetica,Arial,sans-serif; font-size:12px;
+              text-anchor:middle; }
+      .gs   { font-family:Helvetica,Arial,sans-serif; font-size:10px;
+              fill:#59636e; text-anchor:middle; }
+      .wide { font-family:Helvetica,Arial,sans-serif; font-size:12px;
+              fill:#59636e; }
+      .lg   { font-family:Helvetica,Arial,sans-serif; font-size:12.5px;
+              fill:#1f2328; }
+      .led  { fill:#bf8700; stroke:#fff8c5; stroke-width:1.5; }
+    </style>
+  </defs>
+
+  <!-- row 1: number row -->
+  <g>
+    <rect class="cap" x="20"  y="56" width="44" height="44" rx="6"/><text class="k" x="42"  y="84">`</text>
+    <rect class="cap" x="70"  y="56" width="44" height="44" rx="6"/><text class="k" x="92"  y="84">1</text>
+    <rect class="cap" x="120" y="56" width="44" height="44" rx="6"/><text class="k" x="142" y="84">2</text>
+    <rect class="cap" x="170" y="56" width="44" height="44" rx="6"/><text class="k" x="192" y="84">3</text>
+    <rect class="cap" x="220" y="56" width="44" height="44" rx="6"/><text class="k" x="242" y="84">4</text>
+    <rect class="cap" x="270" y="56" width="44" height="44" rx="6"/><text class="k" x="292" y="84">5</text>
+    <rect class="cap" x="320" y="56" width="44" height="44" rx="6"/><text class="k" x="342" y="84">6</text>
+    <rect class="cap" x="370" y="56" width="44" height="44" rx="6"/><text class="k" x="392" y="84">7</text>
+    <rect class="cap" x="420" y="56" width="44" height="44" rx="6"/><text class="k" x="442" y="84">8</text>
+    <rect class="cap" x="470" y="56" width="44" height="44" rx="6"/><text class="k" x="492" y="84">9</text>
+    <rect class="btn" x="520" y="56" width="44" height="44" rx="6"/>
+    <text class="k" x="542" y="78">0</text><text class="gs" x="542" y="94">hold</text>
+    <rect class="btn" x="570" y="56" width="44" height="44" rx="6"/>
+    <text class="k" x="592" y="78">-</text><text class="gs" x="592" y="94">L</text>
+    <rect class="btn" x="620" y="56" width="44" height="44" rx="6"/>
+    <text class="k" x="642" y="78">=</text><text class="gs" x="642" y="94">R</text>
+    <rect class="cap" x="670" y="56" width="44" height="44" rx="6"/><text class="k" x="692" y="84">\</text>
+  </g>
+
+  <!-- row 2: qwerty row, scroll cluster on u i o p -->
+  <g>
+    <rect class="cap" x="20"  y="110" width="66" height="44" rx="6"/><text class="wide" x="30" y="138">Tab</text>
+    <rect class="cap" x="92"  y="110" width="44" height="44" rx="6"/><text class="k" x="114" y="138">q</text>
+    <rect class="cap" x="142" y="110" width="44" height="44" rx="6"/><text class="k" x="164" y="138">w</text>
+    <rect class="cap" x="192" y="110" width="44" height="44" rx="6"/><text class="k" x="214" y="138">e</text>
+    <rect class="cap" x="242" y="110" width="44" height="44" rx="6"/><text class="k" x="264" y="138">r</text>
+    <rect class="cap" x="292" y="110" width="44" height="44" rx="6"/><text class="k" x="314" y="138">t</text>
+    <rect class="cap" x="342" y="110" width="44" height="44" rx="6"/><text class="k" x="364" y="138">y</text>
+    <rect class="scroll" x="392" y="110" width="44" height="44" rx="6"/>
+    <text class="k" x="414" y="132">u</text><text class="g" x="414" y="148" fill="#1a7f37">&#8592;</text>
+    <rect class="scroll" x="442" y="110" width="44" height="44" rx="6"/>
+    <text class="k" x="464" y="132">i</text><text class="g" x="464" y="148" fill="#1a7f37">&#8595;</text>
+    <rect class="scroll" x="492" y="110" width="44" height="44" rx="6"/>
+    <text class="k" x="514" y="132">o</text><text class="g" x="514" y="148" fill="#1a7f37">&#8593;</text>
+    <rect class="scroll" x="542" y="110" width="44" height="44" rx="6"/>
+    <text class="k" x="564" y="132">p</text><text class="g" x="564" y="148" fill="#1a7f37">&#8594;</text>
+    <rect class="cap" x="592" y="110" width="44" height="44" rx="6"/><text class="k" x="614" y="138">[</text>
+    <rect class="cap" x="642" y="110" width="44" height="44" rx="6"/><text class="k" x="664" y="138">]</text>
+  </g>
+
+  <!-- row 3: home row, CapsLock toggle + movement cluster h j k l -->
+  <g>
+    <rect class="toggle" x="20" y="164" width="84" height="44" rx="6"/>
+    <text class="k" x="62" y="190">CapsLock</text>
+    <circle class="led" cx="94" cy="176" r="4"/>
+    <rect class="cap" x="110" y="164" width="44" height="44" rx="6"/><text class="k" x="132" y="192">a</text>
+    <rect class="cap" x="160" y="164" width="44" height="44" rx="6"/><text class="k" x="182" y="192">s</text>
+    <rect class="cap" x="210" y="164" width="44" height="44" rx="6"/><text class="k" x="232" y="192">d</text>
+    <rect class="cap" x="260" y="164" width="44" height="44" rx="6"/><text class="k" x="282" y="192">f</text>
+    <rect class="cap" x="310" y="164" width="44" height="44" rx="6"/><text class="k" x="332" y="192">g</text>
+    <rect class="move" x="360" y="164" width="44" height="44" rx="6"/>
+    <text class="k" x="382" y="186">h</text><text class="g" x="382" y="202" fill="#0969da">&#8592;</text>
+    <rect class="move" x="410" y="164" width="44" height="44" rx="6"/>
+    <text class="k" x="432" y="186">j</text><text class="g" x="432" y="202" fill="#0969da">&#8595;</text>
+    <rect class="move" x="460" y="164" width="44" height="44" rx="6"/>
+    <text class="k" x="482" y="186">k</text><text class="g" x="482" y="202" fill="#0969da">&#8593;</text>
+    <rect class="move" x="510" y="164" width="44" height="44" rx="6"/>
+    <text class="k" x="532" y="186">l</text><text class="g" x="532" y="202" fill="#0969da">&#8594;</text>
+    <rect class="cap" x="560" y="164" width="44" height="44" rx="6"/><text class="k" x="582" y="192">;</text>
+    <rect class="cap" x="610" y="164" width="44" height="44" rx="6"/><text class="k" x="632" y="192">'</text>
+  </g>
+
+  <!-- annotation: capslock LED -->
+  <text class="gs" x="20" y="46" text-anchor="start" font-size="11" fill="#bf8700">LED dot = mouse mode on (the physical capslock light follows)</text>
+
+  <!-- row 4: bottom letter row -->
+  <g>
+    <rect class="mod" x="20" y="218" width="110" height="44" rx="6"/><text class="wide" x="30" y="246">Shift</text>
+    <rect class="cap" x="136" y="218" width="44" height="44" rx="6"/><text class="k" x="158" y="246">z</text>
+    <rect class="cap" x="186" y="218" width="44" height="44" rx="6"/><text class="k" x="208" y="246">x</text>
+    <rect class="cap" x="236" y="218" width="44" height="44" rx="6"/><text class="k" x="258" y="246">c</text>
+    <rect class="cap" x="286" y="218" width="44" height="44" rx="6"/><text class="k" x="308" y="246">v</text>
+    <rect class="cap" x="336" y="218" width="44" height="44" rx="6"/><text class="k" x="358" y="246">b</text>
+    <rect class="cap" x="386" y="218" width="44" height="44" rx="6"/><text class="k" x="408" y="246">n</text>
+    <rect class="cap" x="436" y="218" width="44" height="44" rx="6"/><text class="k" x="458" y="246">m</text>
+    <rect class="cap" x="486" y="218" width="44" height="44" rx="6"/><text class="k" x="508" y="246">,</text>
+    <rect class="cap" x="536" y="218" width="44" height="44" rx="6"/><text class="k" x="558" y="246">.</text>
+    <rect class="cap" x="586" y="218" width="44" height="44" rx="6"/><text class="k" x="608" y="246">/</text>
+  </g>
+
+  <!-- row 5: modifiers + space -->
+  <g>
+    <rect class="mod" x="20"  y="272" width="74" height="44" rx="6"/><text class="wide" x="30" y="300">Ctrl</text>
+    <rect class="cap" x="100" y="272" width="60" height="44" rx="6"/><text class="wide" x="110" y="300">Alt</text>
+    <rect class="cap" x="166" y="272" width="60" height="44" rx="6"/><text class="wide" x="176" y="300">Win</text>
+    <rect class="cap" x="232" y="272" width="330" height="44" rx="6"/>
+  </g>
+
+  <!-- arrow key cluster: same movement as h j k l while the mode is on -->
+  <g>
+    <rect class="move" x="696" y="218" width="44" height="44" rx="6"/>
+    <text class="g" x="718" y="246" font-size="15" fill="#0969da">&#8593;</text>
+    <rect class="move" x="646" y="272" width="44" height="44" rx="6"/>
+    <text class="g" x="668" y="300" font-size="15" fill="#0969da">&#8592;</text>
+    <rect class="move" x="696" y="272" width="44" height="44" rx="6"/>
+    <text class="g" x="718" y="300" font-size="15" fill="#0969da">&#8595;</text>
+    <rect class="move" x="746" y="272" width="44" height="44" rx="6"/>
+    <text class="g" x="768" y="300" font-size="15" fill="#0969da">&#8594;</text>
+    <text class="gs" x="718" y="336" fill="#0969da">arrows</text>
+  </g>
+
+  <!-- legend -->
+  <g transform="translate(20, 348)">
+    <rect class="toggle" x="0" y="0" width="16" height="16" rx="3"/>
+    <text class="lg" x="24" y="13">CapsLock &#8211; toggle mouse mode on / off (mode state shown by the capslock LED)</text>
+    <rect class="btn" x="0" y="24" width="16" height="16" rx="3"/>
+    <text class="lg" x="24" y="37">0 &#8211; toggle a held left button &#183; - &#8211; left click / drag &#183; = &#8211; right click / drag</text>
+    <rect class="move" x="0" y="48" width="16" height="16" rx="3"/>
+    <text class="lg" x="24" y="61">h j k l + arrows &#8211; move the pointer (k up, j down), repeats while held</text>
+    <rect class="scroll" x="0" y="72" width="16" height="16" rx="3"/>
+    <text class="lg" x="24" y="85">u i o p &#8211; scroll left / down / up / right, repeats while held</text>
+    <rect class="mod" x="0" y="96" width="16" height="16" rx="3"/>
+    <text class="lg" x="24" y="109">Shift &#8211; fast step &#183; Ctrl &#8211; fastest step (modifiers held at key down)</text>
+  </g>
+</svg>

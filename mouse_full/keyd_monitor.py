@@ -37,6 +37,7 @@ Bindings (keyd.conf):
     minus   = layer(L_BTN_LEFT)      # left button  (tap = click)
     equal   = layer(L_BTN_RIGHT)     # right button
     h/l/k/j = layer(L_left/...)      # always swallowed, re-emitted below
+    arrows  = layer(L_arrow_...)     # swallowed too: move in mode, else type
     u/i/o/p = layer(L_scroll_...)    # scroll cluster
 
 With mouse mode ON (toggled):
@@ -48,11 +49,13 @@ With mouse mode ON (toggled):
                   press releases it; the hold survives layer exit but is
                   released when mouse mode toggles OFF
     h/l/k/j    -> move the pointer (one step, then repeat while held)
+    arrows     -> move the pointer with the same steps as h/l/k/j
     u/i/o/p    -> scroll left/down/up/right (one notch, then repeat)
 
 With mouse mode OFF the swallowed keys re-emit their physical key
-(MOUSE_KEYS): h/l/k/j/u/i/o/p type letters, -/= act as plain minus/equal,
-and 0 taps a plain 0.
+(MOUSE_KEYS): h/l/k/j/u/i/o/p type letters, arrows navigate as usual
+(the desktop's own auto-repeat applies while held), -/= act as plain
+minus/equal, and 0 taps a plain 0.
 
 Each direction is its own repeat type, so holding two movement keys moves
 diagonally. The step is chosen from the modifiers down at key down and
@@ -258,9 +261,10 @@ SCROLL_REPEAT_SPEED = float(_need(_scroll, "repeat_speed"))
 # Hi-res wheel unit: 120 units = one detent (REL_WHEEL_HI_RES convention).
 HI_RES = int(_need(_scroll, "hi_res"))
 
-# One-step pointer movement for the vim keys (screen coordinates: +y is down).
-# keyd emits L_left/L_right/L_up/L_down regardless of modifiers; shift/
-# control are read from the modifier layer events and pick the step here.
+# One-step pointer movement for the vim keys and the arrow keys (screen
+# coordinates: +y is down). keyd emits L_left/.../L_arrow_left/... regardless
+# of modifiers; shift/control are read from the modifier layer events and pick
+# the step here. Arrow keys use the same step values as their vim twins.
 DX = int(_need(_move, "step_x"))
 DY = int(_need(_move, "step_y"))
 DX_FAST = int(_need(_move, "fast_step_x"))
@@ -272,18 +276,30 @@ MOVES = {
     "right": (+DX, 0),
     "down":  (0, +DY),
     "up":    (0, -DY),
+    "arrow_left":  (-DX, 0),
+    "arrow_right": (+DX, 0),
+    "arrow_down":  (0, +DY),
+    "arrow_up":    (0, -DY),
 }
 FAST_MOVES = {
     "left":  (-DX_FAST, 0),
     "right": (+DX_FAST, 0),
     "down":  (0, +DY_FAST),
     "up":    (0, -DY_FAST),
+    "arrow_left":  (-DX_FAST, 0),
+    "arrow_right": (+DX_FAST, 0),
+    "arrow_down":  (0, +DY_FAST),
+    "arrow_up":    (0, -DY_FAST),
 }
 FASTEST_MOVES = {
     "left":  (-DX_FASTEST, 0),
     "right": (+DX_FASTEST, 0),
     "down":  (0, +DY_FASTEST),
     "up":    (0, -DY_FASTEST),
+    "arrow_left":  (-DX_FASTEST, 0),
+    "arrow_right": (+DX_FASTEST, 0),
+    "arrow_down":  (0, +DY_FASTEST),
+    "arrow_up":    (0, -DY_FASTEST),
 }
 
 # Modifier layers `keyd listen` reports (without the L_ prefix), used to pick
@@ -300,7 +316,8 @@ MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
 # Physical key re-emitted for a swallowed layer when the mouse mode is not
 # toggled on, so the key types itself instead of driving the pointer (vim
 # layout: k up, j down; u/i/o/p scroll; -/= type as plain minus/equal;
-# BTN_LEFT_HOLD (0) types a plain 0 outside mouse mode).
+# BTN_LEFT_HOLD (0) types a plain 0 outside mouse mode; arrow_* re-emit as
+# the real arrow keys, so navigation keeps working when the mode is off).
 MOUSE_KEYS = {
     "BTN_LEFT_HOLD": e.KEY_0,
     "BTN_LEFT":    e.KEY_MINUS,
@@ -309,6 +326,10 @@ MOUSE_KEYS = {
     "right":       e.KEY_L,
     "up":          e.KEY_K,
     "down":        e.KEY_J,
+    "arrow_left":  e.KEY_LEFT,
+    "arrow_right": e.KEY_RIGHT,
+    "arrow_up":    e.KEY_UP,
+    "arrow_down":  e.KEY_DOWN,
     "scroll_left": e.KEY_U,
     "scroll_right": e.KEY_P,
     "scroll_up":   e.KEY_O,
@@ -344,7 +365,8 @@ CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE,
                e.KEY_0, e.KEY_1, e.KEY_MINUS, e.KEY_EQUAL,
                e.KEY_H, e.KEY_L, e.KEY_K, e.KEY_J,
-               e.KEY_U, e.KEY_I, e.KEY_O, e.KEY_P],
+               e.KEY_U, e.KEY_I, e.KEY_O, e.KEY_P,
+               e.KEY_LEFT, e.KEY_RIGHT, e.KEY_UP, e.KEY_DOWN],
     e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES],
 }
@@ -445,6 +467,10 @@ class REPEAT_TYPE(Enum):
     MOVE_DOWN = "move_down"
     MOVE_LEFT = "move_left"
     MOVE_RIGHT = "move_right"
+    MOVE_ARROW_UP = "move_arrow_up"
+    MOVE_ARROW_DOWN = "move_arrow_down"
+    MOVE_ARROW_LEFT = "move_arrow_left"
+    MOVE_ARROW_RIGHT = "move_arrow_right"
     NONE = "none"
 
     @classmethod
@@ -454,6 +480,12 @@ class REPEAT_TYPE(Enum):
             case "right": return cls.MOVE_RIGHT
             case "down":  return cls.MOVE_DOWN
             case "up":    return cls.MOVE_UP
+            # Arrows are separate physical keys: their own repeat types so
+            # releasing arrow_left never cancels a held h (and vice versa).
+            case "arrow_left":  return cls.MOVE_ARROW_LEFT
+            case "arrow_right": return cls.MOVE_ARROW_RIGHT
+            case "arrow_down":  return cls.MOVE_ARROW_DOWN
+            case "arrow_up":    return cls.MOVE_ARROW_UP
             case _:       return cls.NONE
 
 

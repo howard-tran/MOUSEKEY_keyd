@@ -13,10 +13,12 @@
 # =         -> right button (tap = click, hold = drag)
 #
 # Vim navigation keys (always passed to the listener):
-# mode on  -> h/l/k/j move the pointer (shift = fast, shift+control = fastest)
+# mode on  -> h/l/k/j and the arrow keys move the pointer
+#             (shift = fast, shift+control = fastest)
 #             u/i/o/p scroll left/down/right/up (repeat while held)
 # mode off -> the matching key is re-emitted (h/l/k/j/u/i/o/p type
-#             normally, -/= act as plain minus/equal, 0 types 0)
+#             normally, arrows navigate as usual, -/= act as plain
+#             minus/equal, 0 types 0)
 
 # Mouse events are emitted through evdev /dev/uinput (no xdotool),
 # which is why the monitor runs as root here. The capslock LED mirrors

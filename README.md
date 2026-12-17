@@ -54,22 +54,27 @@ Click and scroll on the Function keys; pointer movement stays on your trackpad.
 
 ## `mouse_full`
 
+Keyboard layout
+![](./docs/mouse_keys.svg)
+
 ```sh
 sudo ./mouse_full/keyd_monitor.sh
 ```
 
 Everything from `mouse_click`, plus pointer movement: `CapsLock` TOGGLES the
-mouse mode (no holding) on the vim keys, and the capslock LED shows the state.
+mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows
+the state.
 
 | Key | Action |
 |-----|--------|
 | `CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
 | `CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
 | `h` / `l` / `k` / `j` (mode on) | Move pointer, repeats while held (`k` up, `j` down) |
+| `arrows` (mode on) | Move pointer with the same steps as the vim keys |
 | `u` / `i` / `o` / `p` (mode on) | Scroll left / down / up / right, repeats while held |
 | `-` / `=` (mode on) | Left / right button — click on tap, drag while held |
 | `0` (mode on) | Toggle the left button held down / released |
-| those keys (mode off) | Type themselves — letters, `-`/`=`, `0` |
+| those keys (mode off) | Type themselves — letters, arrows navigate, `-`/`=`, `0` |
 
 Two movement keys held together move diagonally. The step is picked from the
 modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays
@@ -245,20 +250,22 @@ the mode).
 
 ### Pointer movement
 
-The vim keys are always swallowed by keyd and handed to the listener. While the
-mode is toggled on (the `L_MOUSE` layer), they move the pointer instead of typing:
+The vim keys and the arrow keys are always swallowed by keyd and handed to the
+listener. While the mode is toggled on (the `L_MOUSE` layer), they move the
+pointer instead of typing / navigating:
 
 | Key | Movement |
 |-----|----------|
-| `h` | `x - dx` |
-| `l` | `x + dx` |
-| `j` | `y + dy` |
-| `k` | `y - dy` |
+| `h` / `Left` | `x - dx` |
+| `l` / `Right` | `x + dx` |
+| `j` / `Down` | `y + dy` |
+| `k` / `Up` | `y - dy` |
 
-One step is sent on key down, then the movement repeats after a short delay while the key stays down. Holding two direction keys moves diagonally: each direction is its own repeat type, so their repeats run together.
+One step is sent on key down, then the movement repeats after a short delay while the key stays down. Holding two direction keys moves diagonally: each direction is its own repeat type, so their repeats run together. Arrows have repeat types of their own, so releasing `←` never cancels a held `h` (same direction, different keys).
 
 With the mode off, the listener re-emits the matching key, so typing behaves as
-usual (and the desktop's own auto-repeat applies while a key is held); `-`/`=`
+usual and the arrow keys navigate as if keyd were not there (the desktop's own
+auto-repeat applies while a key is held); `-`/`=`
 type as plain minus/equal and `0` types a plain 0.
 
 The step size is chosen from the modifier layers that are down at key down and stays fixed for the whole hold (press again to change speed):
