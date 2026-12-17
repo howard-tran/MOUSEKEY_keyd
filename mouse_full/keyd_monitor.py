@@ -1,86 +1,85 @@
 #!/usr/bin/env python3
 """
-keyd_monitor.py -- react to keyd layer events (`keyd listen`) with if/else.
+keyd_monitor.py -- CapsLock-TOGGLE mouse layer with full capslock LED
+support (prompt/caplock_mouselayer.py), driving a uinput virtual mouse.
+
+The mouse modifier is not held, it is TOGGLED:
+
+    press CapsLock -> mouse mode ON   (capslock LED on)
+    press CapsLock -> mouse mode OFF  (capslock LED off, everything released)
 
 `keyd listen` streams layer changes from the keyd daemon (one line each,
 from keyd/src/daemon.c on_layer_change):
 
-    +NAME   layer entered     (e.g. a `layer(NAME)` key held down)
+    +NAME   layer entered     (e.g. a `layer(NAME)` key pressed)
     -NAME   layer exited      (key released)
     /NAME   layout layer switched (current layout also sent at startup)
 
-So bind F1..F4 to hold-layers in keyd (note: keyd has no over();
-use layer() for hold-only, overload(layer, action) for tap+hold):
+The toggle lives in the MONITOR, not in keyd: keyd.conf keeps
+`capslock = layer(L_MOUSE)` (a hold layer) and the listener converts its
+events into toggle semantics:
+
+    +L_MOUSE  -> if already toggled on: turn OFF (release everything,
+                 LED off, drop the MOUSE modifier); else turn ON
+                 (LED on, set the MOUSE modifier)
+    -L_MOUSE  -> swallowed: the mode outlives the physical key
+
+Because keyd only keeps L_MOUSE active while CapsLock is physically held,
+and every other mouse layer (L_left, L_BTN_LEFT, ...) fires from [main]
+regardless, the monitor's own modifier tracking (VirtualMouse._mods) is
+what drives mouse mode -- the swallowed -L_MOUSE costs nothing.
+
+Bindings (keyd.conf):
 
     [main]
-    f1 = layer(L_F1)
-    f2 = layer(L_F2)
-    f3 = layer(L_F3)
-    f4 = layer(L_F4)
-    esc = layer(L_MOUSE)          # mouse modifier (hold)
-    left  = layer(L_left)         # always swallowed, re-emitted below
-    right = layer(L_right)
-    up    = layer(L_up)
-    down  = layer(L_down)
+    capslock= layer(L_MOUSE)         # toggle: the mouse mode switch
+    0       = layer(L_BTN_LEFT_HOLD) # left button toggle (click to hold)
+    minus   = layer(L_BTN_LEFT)      # left button  (tap = click)
+    equal   = layer(L_BTN_RIGHT)     # right button
+    h/l/k/j = layer(L_left/...)      # always swallowed, re-emitted below
+    u/i/o/p = layer(L_scroll_...)    # scroll cluster
 
-    # keyd has no `shift+f3` chord syntax; shift is a layer of its own.
-    [shift]
-    f3 = layer(L_S_F3)
-    f4 = layer(L_S_F4)
+With mouse mode ON (toggled):
 
-    [L_MOUSE]
-    [L_left]
-    [L_right]
-    [L_up]
-    [L_down]
-    [L_F1]
-    [L_F2]
-    [L_F3]
-    [L_F4]
-    [L_S_F3]
-    [L_S_F4]
+    minus held -> left button down, release -> left button up (tap=click,
+                  hold=drag)
+    equal held -> right button down/up
+    0          -> toggle: first press holds the left button down, the next
+                  press releases it; the hold survives layer exit but is
+                  released when mouse mode toggles OFF
+    h/l/k/j    -> move the pointer (one step, then repeat while held)
+    u/i/o/p    -> scroll left/down/up/right (one notch, then repeat)
 
-and this script maps the layer events to mouse actions through one evdev
-virtual mouse (/dev/uinput), no xdotool needed:
+With mouse mode OFF the swallowed keys re-emit their physical key
+(MOUSE_KEYS): h/l/k/j/u/i/o/p type letters, -/= act as plain minus/equal,
+and 0 taps a plain 0.
 
-    F1 held -> left button down, release -> left button up (tap = click)
-    F2 held -> right button down, release -> right button up (tap = click)
-    F3      -> scroll down      F4      -> scroll up
-    S_F3    -> scroll right     S_F4    -> scroll left   (shift held)
+Each direction is its own repeat type, so holding two movement keys moves
+diagonally. The step is chosen from the modifiers down at key down and
+stays fixed for the whole hold:
 
-The arrow keys are always swallowed by keyd. While ESC is held (layer
-L_MOUSE) they become pointer movement -- one step on key down, then
-continuous movement while the key stays down:
+    move key              -> step     (step_x / step_y)
+    shift+move key        -> fast     (fast_step_x / fast_step_y)
+    shift+control+move    -> fastest  (fastest_step_x / fastest_step_y)
 
-    left  -> move left  (x - dx)    right -> move right (x + dx)
-    down  -> move down  (y + dy)    up    -> move up    (y - dy)
+Scrolling is emitted as REL_WHEEL_HI_RES / REL_HWHEEL_HI_RES (120 units =
+one detent) so repeat ticks of half a detent scroll smoothly.
 
-When ESC is not held, the listener re-emits the arrow key itself, so the
-keys navigate and scroll exactly as before. ESC is swallowed whenever it
-was used as a modifier (an arrow moved during the hold); a pure ESC tap
-still passes a normal ESC through.
+--- LED support -------------------------------------------------------------
 
-Each direction is its own repeat type, so holding two arrows moves
-diagonally. Shift and ctrl are read from keyd's modifier layer events
-(+shift / +control), not from separate movement layers. The step is chosen
-from the modifiers down at key down and stays fixed for the whole hold:
+The capslock LED mirrors the mouse-mode toggle state. Writing the
+brightness file of a VIRTUAL device's capslock LED (/sys/class/leds/*capslock*
+whose device resolves under /devices/virtual/ -- keyd's virtual keyboards)
+makes the kernel mirror the EV_LED event across all keyboards
+(input-leds.c), so the physical keyboard's capslock light follows the mode.
+keyd never emits a real capslock event (CapsLock is remapped to
+layer(L_MOUSE)), so nothing else fights for the LED.
 
-    arrow             -> step     (step_x / step_y)
-    shift+arrow       -> fast     (fast_step_x / fast_step_y)
-    ctrl+arrow        -> fastest  (fastest_step_x / fastest_step_y)
-
-Changing modifiers mid-hold does not change the repeating step; release and
-press the arrow again to pick a different speed. The modifier key itself is
-named by move.mouse_key in mouse_key.yaml (default ESC, which keyd reports
-as the MOUSE layer).
-
-Because button down/up follow the layer enter/exit, a quick tap is a
-normal click and holding the key drags (select, move windows, ...).
-Scroll binds repeat too: one notch on key down, then continuous scrolling
-while the key stays held. Scrolling is emitted as REL_WHEEL_HI_RES /
-REL_HWHEEL_HI_RES (120 units = one detent) so repeat ticks of half a
-detent scroll smoothly; a plain REL_WHEEL/REL_HWHEEL event is sent
-alongside whole detents for legacy clients.
+Lifecycle: the LED is forced off at startup (a previous run that was
+kill -9'd may have left it on), on at toggle-on, off at toggle-off, and
+off in the exit path. The LED dirs are discovered once and cached;
+writes are dispatched in parallel through a ThreadPoolExecutor.
+Requires root for /sys/class/leds (the launcher runs sudo).
 
 Tunables live in mouse_key.yaml next to this script (or in the current
 directory) and are read at startup through a small built-in YAML subset
@@ -92,15 +91,14 @@ reader, so PyYAML is not required:
       repeat_speed: 0.6       # detents per repeat tick (fractional = smooth)
       hi_res: 120             # hi-res units per detent
     move:
-      step_x: 10              # arrow step in pixels (+y is down)
+      step_x: 10              # move-key step in pixels (+y is down)
       step_y: 10
-      fast_step_x: 39         # shift+arrow step
+      fast_step_x: 39         # shift+move-key step
       fast_step_y: 39
-      fastest_step_x: 333     # ctrl+arrow step
+      fastest_step_x: 333     # shift+control+move-key step
       fastest_step_y: 333
       repeat_delay: 0.3       # seconds before the first repeat step
       repeat_interval: 0.043  # seconds between repeat steps
-      mouse_key: "ESC"        # held to turn the arrow keys into movement
 
 move.fast_repeat_interval and move.fastest_repeat_interval are reserved:
 movement uses a single repeater, and speed comes from the step size, not
@@ -109,20 +107,26 @@ from the repeat interval. Restart the monitor after editing the file.
 When the listener exits (Ctrl-C, closed terminal, keyd stream dies) it
 replaces /etc/keyd/default.conf with reset.conf and runs `keyd reload`, which
 clears every layer -- keyd has no IPC call to release a held key.
-That guarantees the arrow keys are never left swallowed by a dead listener.
+That guarantees the vim keys are never left swallowed by a dead listener,
+no action keeps repeating, and the capslock LED goes dark.
 It also removes the bindings, so re-run keyd_monitor.sh to use the mode
 again.
 
-Access: the daemon socket /var/run/keyd.socket is root:keyd and creating
-the virtual mouse needs /dev/uinput, so either run with sudo or join the
-groups:
+Access: the daemon socket /var/run/keyd.socket is root:keyd, creating
+the virtual mouse needs /dev/uinput, and the LED writes need
+/sys/class/leds, so either run with sudo or join the groups:
 
     sudo usermod -aG keyd,input $USER    # 'uinput' on some distros; re-login
 
-Test the parser without the daemon or /dev/uinput (dry run, no events sent):
+Test the parser without the daemon or /dev/uinput (dry run, no events
+sent, /sys untouched):
 
-    printf '+L_F1\\n-L_F1\\n+L_MOUSE\\n+shift\\n+L_left\\n-L_left\\n-shift\\n' \\
-           '-L_MOUSE\\n+L_right\\n-L_right\\n' \\
+    printf '+L_MOUSE\\n+L_left\\n-L_left\\n-L_MOUSE\\n+L_MOUSE\\n' \\
+        | ./keyd_monitor.py --stdin
+
+The sticky `0` hold must come back released by the next toggle-off:
+
+    printf '+L_MOUSE\\n+L_BTN_LEFT_HOLD\\n-L_BTN_LEFT_HOLD\\n+L_MOUSE\\n' \\
         | ./keyd_monitor.py --stdin
 """
 
@@ -133,25 +137,14 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from evdev import UInput, ecodes as e
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-
-# Layers that hold a mouse button while the key is held.
-MOUSE_BUTTONS = {
-    "F1": e.BTN_LEFT,
-    "F2": e.BTN_RIGHT,
-}
-
-# Layers that keep scrolling while the key is held.
-SCROLLS = {"F3", "F4", "S_F3", "S_F4"}
-
-# Layer held down with the mouse modifier key (keyd.conf: esc = layer(L_MOUSE)).
-# While it is down the arrow keys move the pointer; otherwise they navigate.
-MOUSE_LAYER = "MOUSE"
 
 # --- tunables loaded from mouse_key.yaml -----------------------------------
 class YamlLoader:
@@ -185,6 +178,7 @@ class YamlLoader:
         key, sep, value = body.partition(":")
         if not sep or not key.strip():
             raise ValueError(f"line {lineno}: expected 'key: value'")
+        key, value = key.strip(), value.strip().lower()
         key, value = key.strip(), value.strip()
         while self._stack and indent <= self._stack[-1][0]:
             self._stack.pop()
@@ -264,9 +258,9 @@ SCROLL_REPEAT_SPEED = float(_need(_scroll, "repeat_speed"))
 # Hi-res wheel unit: 120 units = one detent (REL_WHEEL_HI_RES convention).
 HI_RES = int(_need(_scroll, "hi_res"))
 
-# One-step pointer movement for the arrow keys (screen coordinates: +y is down).
-# keyd emits L_left/L_right/L_up/L_down regardless of modifiers; shift/control
-# are read from the modifier layer events and pick the step here.
+# One-step pointer movement for the vim keys (screen coordinates: +y is down).
+# keyd emits L_left/L_right/L_up/L_down regardless of modifiers; shift/
+# control are read from the modifier layer events and pick the step here.
 DX = int(_need(_move, "step_x"))
 DY = int(_need(_move, "step_y"))
 DX_FAST = int(_need(_move, "fast_step_x"))
@@ -293,34 +287,54 @@ FASTEST_MOVES = {
 }
 
 # Modifier layers `keyd listen` reports (without the L_ prefix), used to pick
-# the step size at key down. MOUSE is the ESC-held mouse modifier.
-MOD_LAYERS = {"shift", "control", "MOUSE"}
+# the step size at key down. MOUSE is the toggled mouse mode; it is tracked
+# here too, but the +L_MOUSE/-L_MOUSE pair goes through the toggle machine
+# in run() instead of a plain hold.
+MOD_LAYERS = {"shift", "control", "MOUSE", "alt", "altgr"}
 
 # Hold-to-repeat timing for pointer movement (seconds), same shape as scroll:
 # one step on key down, then continuous movement while the key stays down.
 MOVE_REPEAT_DELAY = float(_need(_move, "repeat_delay"))
 MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
 
-# Arrow key emitted for a move layer when the modifier layer is not held, so
-# a plain arrow press navigates instead of moving the pointer.
-MOVE_KEYS = {
-    "left":  e.KEY_LEFT,
-    "right": e.KEY_RIGHT,
-    "up":    e.KEY_UP,
-    "down":  e.KEY_DOWN,
+# Physical key re-emitted for a swallowed layer when the mouse mode is not
+# toggled on, so the key types itself instead of driving the pointer (vim
+# layout: k up, j down; u/i/o/p scroll; -/= type as plain minus/equal;
+# BTN_LEFT_HOLD (0) types a plain 0 outside mouse mode).
+MOUSE_KEYS = {
+    "BTN_LEFT_HOLD": e.KEY_0,
+    "BTN_LEFT":    e.KEY_MINUS,
+    "BTN_RIGHT":   e.KEY_EQUAL,
+    "left":        e.KEY_H,
+    "right":       e.KEY_L,
+    "up":          e.KEY_K,
+    "down":        e.KEY_J,
+    "scroll_left": e.KEY_U,
+    "scroll_right": e.KEY_P,
+    "scroll_up":   e.KEY_O,
+    "scroll_down": e.KEY_I,
 }
 
-# Key held to turn the arrow keys into pointer movement (move.mouse_key).
-MOUSE_KEY_ACTION = _need(_move, "mouse_key")
-MOUSE_KEY_MAP = {
-    "ESC": e.KEY_ESC,
+# Key whose layer is toggled into mouse mode (keyd.conf: capslock = layer(L_MOUSE)).
+MOUSE_KEY = e.KEY_CAPSLOCK
+# Layers that hold a mouse button while the modifier is held.
+MOUSE_BUTTONS = {
+    "BTN_LEFT": e.BTN_LEFT,
+    "BTN_RIGHT": e.BTN_RIGHT,
 }
-if MOUSE_KEY_ACTION not in MOUSE_KEY_MAP:
-    raise SystemExit(
-        f"mouse_key.yaml: unsupported mouse_key '{MOUSE_KEY_ACTION}' "
-        f"(known: {', '.join(MOUSE_KEY_MAP)})"
-    )
-MOUSE_KEY = MOUSE_KEY_MAP[MOUSE_KEY_ACTION]
+
+# Layers that keep scrolling while the key is held (the u/i/o/p cluster).
+MOUSE_SCROLLS = {
+    "scroll_left",
+    "scroll_right",
+    "scroll_up",
+    "scroll_down",
+}
+
+# Layer bound to CapsLock (keyd.conf: capslock = layer(L_MOUSE)). While the
+# monitor has it toggled ON the vim keys move the pointer and scroll;
+# otherwise the matching key is re-emitted.
+MOUSE_LAYER = "MOUSE"
 
 # Layers currently held down (movement/click/scroll). The mouse modifier is
 # tracked separately in VirtualMouse._mods, like shift/control.
@@ -328,16 +342,85 @@ active_layers: set[str] = set()
 
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE,
-               e.KEY_ESC, e.KEY_LEFT, e.KEY_RIGHT, e.KEY_UP, e.KEY_DOWN],
+               e.KEY_0, e.KEY_1, e.KEY_MINUS, e.KEY_EQUAL,
+               e.KEY_H, e.KEY_L, e.KEY_K, e.KEY_J,
+               e.KEY_U, e.KEY_I, e.KEY_O, e.KEY_P],
     e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES],
 }
 
+
+# --- capslock LED (mouse-mode indicator) ------------------------------------
+
+# Set to False by --stdin dry runs so nothing touches /sys.
+LED_ENABLED = True
+# Discovered once, then reused for every toggle (list of LED class dirs).
+_led_dirs: list[Path] | None = None
+
+
+def _find_caplock_leds():
+    """Capslock LED dirs owned by virtual devices (keyd's virtual keyboards).
+
+    The physical devices' LEDs follow automatically: writing brightness on a
+    virtual device emits EV_LED on the input core, and input-leds mirrors it
+    to every keyboard. Only the virtual ones are written because the monitor
+    is the sole owner of that LED state (CapsLock is remapped away).
+    """
+    leds = Path("/sys/class/leds")
+    found = []
+    try:
+        for led in sorted(leds.glob("*capslock*")):
+            try:
+                device = (led / "device").resolve()
+            except OSError:
+                continue
+            if "/devices/virtual/" in str(device):
+                found.append(led)
+    except OSError:
+        pass
+    return found
+
+
+def toggle_caplock_led(state):
+    """Set every virtual capslock LED to `state` (True on, False off).
+
+    Writes are dispatched in parallel; each LED class is tiny and the
+    kernel mirrors EV_LED across keyboards, so the physical capslock light
+    follows. Returns 0 on success, 1 when no capslock LED was found.
+    """
+    global _led_dirs
+    if not LED_ENABLED:
+        print(f"[dry] capslock led {'on' if state else 'off'}")
+        return 0
+    if _led_dirs is None:
+        _led_dirs = _find_caplock_leds()
+        if not _led_dirs:
+            print("warning: no virtual capslock LED found; LED support off "
+                  "(check keyd created its virtual keyboard)",
+                  file=sys.stderr)
+            return 1
+    new_value = "1" if state else "0"
+
+    def toggle(led):
+        try:
+            (led / "brightness").write_text(new_value)
+        except OSError as exc:
+            print(f"cannot set capslock LED {led}: {exc}", file=sys.stderr)
+
+    for led in _led_dirs:
+        toggle(led)
+
+    # with ThreadPoolExecutor(max_workers=2) as executor:
+    #     for led in _led_dirs:
+    #         executor.submit(toggle, led)
+    return 0
+
+
 def parse_line(line):
     """Return (kind, name) or None. kind: '+' enter, '-' exit, '/' layout.
 
-    Names are the bare layer name (F1, S_F3, left, MOUSE, ...) or a modifier
-    layer (shift, control).
+    Names are the bare layer name (BTN_LEFT, scroll_up, left, MOUSE, ...) or a
+    modifier layer (shift, control).
     """
     event = ANSI.sub("", line).strip()
     if not event or event[0] not in "+-/" or len(event) < 2:
@@ -346,8 +429,8 @@ def parse_line(line):
         return event[0], event[1:]
     if "L_" not in event:
         return None
-    # Raw event = +L_F1 or +L_S_F3 (keyd names the layer L_<name>);
-    # drop the sign and the "L_" prefix, keeping the bare name (F1, S_F3).
+    # Raw event = +L_BTN_LEFT or +L_scroll_up (keyd names the layer L_<name>);
+    # drop the sign and the "L_" prefix, keeping the bare name (BTN_LEFT, scroll_up).
     return event[0], event[3:]
 
 
@@ -450,7 +533,11 @@ class MouseMoveRepeater(Repeater):
 
 
 class VirtualMouse:
-    """Thin wrapper around one uinput virtual mouse device."""
+    """Thin wrapper around one uinput virtual mouse device.
+
+    Mouse mode is a TOGGLE here: MOUSE_LAYER sits in self._mods between the
+    two CapsLock presses, and every mouse action keys off it.
+    """
 
     def __init__(self, ui):
         self._ui = ui
@@ -458,24 +545,24 @@ class VirtualMouse:
         self.move_repeater = MouseMoveRepeater(ui)
         self.scroll_repeater.start()
         self.move_repeater.start()
-        self._mods = set()                     # shift/control/MOUSE down
-        self._arrow_keys_down = set()          # arrows emitted as plain keys
-        self._mouse_used = False               # ESC acted as a modifier
+        self._mods = set()                     # shift/control/alt/altgr/MOUSE
+        self._mouse_keys_down = set()          # keys held as buttons or letters
+        self._mouse_used = False               # anything driven during this mode
 
     def set_modifier(self, name, active):
-        """Track a modifier layer so move_hold can pick the step size."""
+        """Track a modifier layer so mouse actions pick the right behaviour."""
         if active:
             self._mods.add(name)
             if name == MOUSE_LAYER:
-                self._mouse_used = False       # fresh ESC hold
+                self._mouse_used = False       # fresh mouse-mode on
         else:
             self._mods.discard(name)
 
     def _move_steps(self, name):
-        if "control" in self._mods:
-            return FASTEST_MOVES[name]
         if "shift" in self._mods:
             return FAST_MOVES[name]
+        if "control" in self._mods:
+            return FASTEST_MOVES[name]
         return MOVES[name]
 
     def _emit(self, ev_type, code, value):
@@ -485,11 +572,44 @@ class VirtualMouse:
     def _emit_no_syn(self, ev_type, code, value):
         self._ui.write(ev_type, code, value)
 
-    def button_down(self, btn=e.BTN_LEFT):
-        self._emit(e.EV_KEY, btn, 1)   # press
+    def button_click_down(self, name, btn=e.BTN_LEFT):
+        """Toggle the real button: first call presses, next releases.
 
-    def button_up(self, btn=e.BTN_LEFT):
-        self._emit(e.EV_KEY, btn, 0)   # release
+        Special case for the BTN_LEFT_HOLD layer (keyd.conf: 0): the layer
+        exit deliberately does NOT undo this -- the hold outlives the key.
+        Outside mouse mode the key types itself (a plain 0 tap) instead.
+        A sticky hold is released when mouse mode toggles off
+        (release_mouse_layer).
+        """
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            if name in self._mouse_keys_down:
+                self._mouse_keys_down.discard(name)
+                self._emit(e.EV_KEY, btn, 0)   # release
+            else:
+                self._mouse_keys_down.add(name)
+                self._emit(e.EV_KEY, btn, 1)   # press
+        else:
+            if name in self._mouse_keys_down:
+                self._mouse_keys_down.discard(name)
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 1)   # tap the plain key
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 0)
+
+    def button_down(self, name, btn=e.BTN_LEFT):
+        """Mouse mode on: press the real button; otherwise type the key."""
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            self._emit(e.EV_KEY, btn, 1)   # press
+        else:
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 1)
+            self._mouse_keys_down.add(name)
+
+    def button_up(self, name, btn=e.BTN_LEFT):
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 0)
+        else:
+            self._emit(e.EV_KEY, btn, 0)   # release
 
     def scroll(self, amount, horizontal=False):
         """amount is in detents; > 0 = up/right, amount < 0 = down/left.
@@ -511,27 +631,41 @@ class VirtualMouse:
         if dy:
             self._emit_no_syn(e.EV_REL, e.REL_Y, dy)
 
-    def scroll_hold(self, amount, horizontal=False):
-        """One notch now, then keep scrolling until scroll_release()."""
-        self.scroll_release()
-        self.scroll(amount, horizontal)
-        self._ui.syn()
-        self.scroll_repeater.add_event(
-            REPEAT_EVENT(
-                KEY_STATE.DOWN,
-                REPEAT_TYPE.SCROLL,
-                lambda: self.scroll(amount * SCROLL_REPEAT_SPEED, horizontal),
-            ),
-            delay=SCROLL_REPEAT_DELAY,
-        )
+    def scroll_hold(self, amount, horizontal=False, name=None):
+        """One notch now, then keep scrolling until scroll_release(name).
 
-    def scroll_release(self):
+        Without the mouse mode toggled on the key types itself instead
+        (MOUSE_KEYS[name]), so u/i/o/p stay usable as letters.
+        """
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            self.scroll_release()
+            self.scroll(amount, horizontal)
+            self._ui.syn()
+            self.scroll_repeater.add_event(
+                REPEAT_EVENT(
+                    KEY_STATE.DOWN,
+                    REPEAT_TYPE.SCROLL,
+                    lambda: self.scroll(amount * SCROLL_REPEAT_SPEED, horizontal),
+                ),
+                delay=SCROLL_REPEAT_DELAY,
+            )
+        else:
+            # Plain letter: press and hold the real key, so the desktop's own
+            # auto-repeat takes over. scroll_release(name) sends the key up.
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 1)
+            self._mouse_keys_down.add(name)
+
+    def scroll_release(self, name=None):
         self.scroll_repeater.add_event(
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.SCROLL, lambda: None)
         )
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 0)
 
     def move_hold(self, name):
-        """ESC held: move the pointer; otherwise emit the arrow key itself.
+        """Mouse mode on: move the pointer; otherwise emit the key itself.
 
         The step (normal/fast/fastest) is picked from the modifier layers
         down at key down and stays fixed for the whole hold. Each direction
@@ -552,36 +686,48 @@ class VirtualMouse:
                 delay=MOVE_REPEAT_DELAY,
             )
         else:
-            # Plain arrow: press and hold the real key, so the desktop's own
+            # Plain key: press and hold the real letter, so the desktop's own
             # auto-repeat takes over. move_release() sends the key up.
-            self._emit(e.EV_KEY, MOVE_KEYS[name], 1)
-            self._arrow_keys_down.add(name)
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 1)
+            self._mouse_keys_down.add(name)
 
     def move_release(self, name):
         self.move_repeater.add_event(
             REPEAT_EVENT(KEY_STATE.UP, REPEAT_TYPE.from_name(name), lambda: None)
         )
-        if name in self._arrow_keys_down:
-            self._arrow_keys_down.discard(name)
-            self._emit(e.EV_KEY, MOVE_KEYS[name], 0)
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            self._emit(e.EV_KEY, MOUSE_KEYS[name], 0)
 
     def move_release_all(self):
         for name in MOVES:
             self.move_release(name)
 
-    def mouse_key_release(self):
-        """ESC up without using it as a modifier: let a normal ESC tap through.
+    def release_mouse_layer(self):
+        """End the mouse mode cleanly: stop repeats, exit held layers.
 
-        Returns True if the ESC tap was emitted, False if ESC was used as a
-        mouse modifier (an arrow layer is still down, or one was moved with
-        during this hold). Otherwise releasing ESC after a diagonal move
-        would send a stray ESC to the focused window.
+        Also releases a sticky BTN_LEFT_HOLD toggle: leaving the mouse mode
+        with the left button held down would type/drag into the wrong place,
+        so the hold does NOT survive the toggle-off (it still survives the
+        L_BTN_LEFT_HOLD layer exit while the mode stays on).
         """
-        if active_layers or self._mouse_used:
-            return False
-        self._emit(e.EV_KEY, MOUSE_KEY, 1)
-        self._emit(e.EV_KEY, MOUSE_KEY, 0)
-        return True
+        self.scroll_release()
+        self.move_release_all()
+        for name in sorted(active_layers):
+            on_layer_exit(self, name)
+        active_layers.clear()
+        if "BTN_LEFT_HOLD" in self._mouse_keys_down:
+            self._mouse_keys_down.discard("BTN_LEFT_HOLD")
+            self._emit(e.EV_KEY, e.BTN_LEFT, 0)   # release sticky hold
+
+    def mouse_key_release(self):
+        """CapsLock up: in toggle mode the release never types a key.
+
+        Kept for the pseudocode's API: it delegates to the full layer
+        release. A bare CapsLock tap is *not* passed through as CapsLock --
+        the key is the mouse-mode switch now.
+        """
+        self.release_mouse_layer()
 
     def close(self):
         self.scroll_repeater.shutdown()
@@ -626,20 +772,8 @@ class DryRunMouse:
 
     def __init__(self):
         self._mods = set()
-        self._arrow_keys_down = set()
+        self._mouse_keys_down = set()
         self._mouse_used = False
-
-    def button_down(self, btn=e.BTN_LEFT):
-        print(f"[dry] button down btn={btn}")
-
-    def button_up(self, btn=e.BTN_LEFT):
-        print(f"[dry] button up btn={btn}")
-
-    def scroll(self, amount, horizontal=False):
-        print(f"[dry] scroll {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
-
-    def move(self, dx, dy):
-        print(f"[dry] move REL_X {dx:+d} REL_Y {dy:+d}")
 
     def set_modifier(self, name, active):
         if active:
@@ -650,16 +784,58 @@ class DryRunMouse:
             self._mods.discard(name)
         print(f"[dry] modifier {name} {'on' if active else 'off'}")
 
-    def scroll_hold(self, amount, horizontal=False):
-        print(f"[dry] scroll hold {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
+    def button_click_down(self, name, btn=e.BTN_LEFT):
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            if name in self._mouse_keys_down:
+                self._mouse_keys_down.discard(name)
+                print(f"[dry] button up (toggle off) btn={btn}")
+            else:
+                self._mouse_keys_down.add(name)
+                print(f"[dry] button down (toggle on) btn={btn}")
+        else:
+            self._mouse_keys_down.discard(name)
+            print(f"[dry] key {name} tap (code {MOUSE_KEYS[name]})")
 
-    def scroll_release(self):
+    def button_down(self, name, btn=e.BTN_LEFT):
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            print(f"[dry] button down btn={btn}")
+        else:
+            print(f"[dry] key {name} down (code {MOUSE_KEYS[name]})")
+            self._mouse_keys_down.add(name)
+
+    def button_up(self, name, btn=e.BTN_LEFT):
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            print(f"[dry] key {name} up (code {MOUSE_KEYS[name]})")
+        else:
+            print(f"[dry] button up btn={btn}")
+
+    def scroll(self, amount, horizontal=False):
+        print(f"[dry] scroll {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
+
+    def move(self, dx, dy):
+        print(f"[dry] move REL_X {dx:+d} REL_Y {dy:+d}")
+
+    def scroll_hold(self, amount, horizontal=False, name=None):
+        if MOUSE_LAYER in self._mods:
+            self._mouse_used = True
+            print(f"[dry] scroll hold {'HWHEEL' if horizontal else 'WHEEL'} {amount:+g}")
+        else:
+            print(f"[dry] key {name} down (code {MOUSE_KEYS[name]})")
+            self._mouse_keys_down.add(name)
+
+    def scroll_release(self, name=None):
         print("[dry] scroll stop")
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            print(f"[dry] key {name} up (code {MOUSE_KEYS[name]})")
 
     def move_hold(self, name):
         if MOUSE_LAYER in self._mods:
             self._mouse_used = True
-            if "control" in self._mods:
+            if "shift" in self._mods and "control" in self._mods:
                 dx, dy = FASTEST_MOVES[name]
             elif "shift" in self._mods:
                 dx, dy = FAST_MOVES[name]
@@ -667,24 +843,31 @@ class DryRunMouse:
                 dx, dy = MOVES[name]
             print(f"[dry] move hold {name} REL_X {dx:+d} REL_Y {dy:+d}")
         else:
-            print(f"[dry] key {name} down (code {MOVE_KEYS[name]})")
-            self._arrow_keys_down.add(name)
+            print(f"[dry] key {name} down (code {MOUSE_KEYS[name]})")
+            self._mouse_keys_down.add(name)
 
     def move_release(self, name):
         print(f"[dry] move stop {name}")
-        if name in self._arrow_keys_down:
-            self._arrow_keys_down.discard(name)
-            print(f"[dry] key {name} up (code {MOVE_KEYS[name]})")
+        if name in self._mouse_keys_down:
+            self._mouse_keys_down.discard(name)
+            print(f"[dry] key {name} up (code {MOUSE_KEYS[name]})")
 
     def move_release_all(self):
         print("[dry] move stop all")
 
+    def release_mouse_layer(self):
+        self.scroll_release()
+        self.move_release_all()
+        for name in sorted(active_layers):
+            on_layer_exit(self, name)
+        active_layers.clear()
+        if "BTN_LEFT_HOLD" in self._mouse_keys_down:
+            self._mouse_keys_down.discard("BTN_LEFT_HOLD")
+            print("[dry] button up (sticky toggle off) btn=BTN_LEFT")
+
     def mouse_key_release(self):
-        if active_layers or self._mouse_used:
-            return False
-        print(f"[dry] key {MOUSE_KEY_ACTION} tap"
-              f" (code {MOUSE_KEY})")
-        return True
+        print("[dry] capslock release -> release mouse layer")
+        self.release_mouse_layer()
 
     def reset_keyd_layers(self):
         print("[dry] cat reset.conf > /etc/keyd/default.conf + keyd reload")
@@ -695,38 +878,43 @@ class DryRunMouse:
 
 def on_layer_enter(mouse: VirtualMouse, name):
     """if/else dispatch -- one branch per binding. Returns a label or None."""
-    if name == "F1":
-        mouse.button_down(e.BTN_LEFT)
+    if name == "BTN_LEFT":
+        mouse.button_down(name, e.BTN_LEFT)
         return "left button down"
-    elif name == "F2":
-        mouse.button_down(e.BTN_RIGHT)
+    elif name == "BTN_RIGHT":
+        mouse.button_down(name, e.BTN_RIGHT)
         return "right button down"
-    elif name == "F3":
-        mouse.scroll_hold(-1)                     # wheel down
-        return "scroll down (hold)"
-    elif name == "F4":
-        mouse.scroll_hold(1)                      # wheel up
+    elif name == "BTN_LEFT_HOLD":
+        # Special case: click once to hold the left button, click again to
+        # release. on_layer_exit must not undo the toggle.
+        mouse.button_click_down(name, e.BTN_LEFT)
+        return "toggle left button down"
+    elif name == "scroll_up":
+        mouse.scroll_hold(1, name=name)           # wheel up
         return "scroll up (hold)"
-    elif name == "S_F3":                          # shift+f3
-        mouse.scroll_hold(1, horizontal=True)     # positive = right
-        return "scroll right (hold)"
-    elif name == "S_F4":                          # shift+f4
-        mouse.scroll_hold(-1, horizontal=True)    # negative = left
-        return "scroll left (hold)"
-    elif name in MOVES:                           # arrow key
+    elif name == "scroll_down":
+        mouse.scroll_hold(-1, name=name)          # wheel down
+        return "scroll down (hold)"
+    elif name == "scroll_left":
+        mouse.scroll_hold(-1, horizontal=True, name=name)
+        return "scroll left (hold)"              # negative = left
+    elif name == "scroll_right":
+        mouse.scroll_hold(1, horizontal=True, name=name)
+        return "scroll right (hold)"             # positive = right
+    elif name in MOVES:                           # movement key
         mouse.move_hold(name)
         return f"move {name} hold"
     return None
 
 
-def on_layer_exit(mouse : VirtualMouse, name):
+def on_layer_exit(mouse: VirtualMouse, name):
     """Release whatever a layer started (button up / stop scrolling / key up)."""
     btn = MOUSE_BUTTONS.get(name)
     if btn is not None:
-        mouse.button_up(btn)
-        return "left button up" if name == "F1" else "right button up"
-    if name in SCROLLS:
-        mouse.scroll_release()
+        mouse.button_up(name, btn)
+        return "left button up" if name == "BTN_LEFT" else "right button up"
+    if name in MOUSE_SCROLLS:
+        mouse.scroll_release(name)
         return "scroll stop"
     if name in MOVES:
         mouse.move_release(name)
@@ -734,28 +922,51 @@ def on_layer_exit(mouse : VirtualMouse, name):
     return None
 
 
-def run(source, mouse : VirtualMouse):
-    global active_layers
-    active_layers = set()                             # layers currently down
+def run(source, mouse: VirtualMouse):
+    """Drain keyd listen lines, converting the CapsLock hold into a toggle."""
+    global active_layers                       # to modify global var
+    active_layers = set()                      # layers currently down
+    toggle_layers = set()                      # layers toggled ON (monitor-side)
+
     try:
         for line in source:
-            print(f"[RAW] {line}")
+            print(f"[RAW] {line}", end="")
             ev = parse_line(line)
             if not ev:
                 continue
             kind, name = ev
-            if name in MOD_LAYERS:            # track shift/control/MOUSE
-                mouse.set_modifier(name, kind == "+")
-                if name == MOUSE_LAYER and kind == "-":
-                    if mouse.mouse_key_release():
-                        print(f"[action] -{name} -> {MOUSE_KEY_ACTION} tap")
+
+            # --- the mouse-mode toggle machine -----------------------------
+            if name == MOUSE_LAYER:
+                if kind == "+":                # CapsLock pressed
+                    if MOUSE_LAYER in toggle_layers:
+                        # Second press: toggle mouse mode OFF. Release every
+                        # held action first so nothing keeps repeating.
+                        toggle_caplock_led(False)
+                        mouse.mouse_key_release()
+                        toggle_layers.discard(MOUSE_LAYER)
+                        mouse.set_modifier(MOUSE_LAYER, False)
+                        print(f"[action] +{name} -> toggle off (led off)")
                     else:
-                        print(f"[action] -{name} -> modifier used, no tap")
+                        # First press: toggle mouse mode ON.
+                        toggle_caplock_led(True)
+                        toggle_layers.add(MOUSE_LAYER)
+                        mouse.set_modifier(MOUSE_LAYER, True)
+                        print(f"[action] +{name} -> toggle on (led on)")
+                # kind == '-' (CapsLock released) is swallowed on purpose:
+                # the mode outlives the physical key -- that IS the toggle.
                 continue
+
+            if name in MOD_LAYERS:             # shift/control/alt/altgr
+                mouse.set_modifier(name, kind == "+")
+                continue
+
             print(f"[layer] {kind}{name}")
+            if MOUSE_LAYER in mouse._mods:     # event happened in mouse mode
+                print(f"[mouselayer] {kind}{name}")
 
             if kind == "+":
-                if name in active_layers:             # already down: keep it that way
+                if name in active_layers:      # already down: keep it that way
                     continue
                 action = on_layer_enter(mouse, name)
                 if action:
@@ -771,27 +982,32 @@ def run(source, mouse : VirtualMouse):
             else:  # '/'
                 print(f"[layout] {name}")
     finally:
-        # Never leave a button stuck down, an arrow key held, or a
-        # scroll/move repeating if the stream dies mid-hold.
-        mouse.scroll_release()
-        mouse.move_release_all()
-        for name in sorted(active_layers):
-            on_layer_exit(mouse, name)
-        active_layers.clear()
-        # Clear keyd's layers unconditionally: a stuck button or repeating
-        # scroll/move is worse than a redundant reload.
+        # Never leave a button stuck down, a letter key held, a repeater
+        # running, or the capslock LED on when the stream dies.
+        release = getattr(mouse, "release_mouse_layer", None)
         reset = getattr(mouse, "reset_keyd_layers", None)
         close = getattr(mouse, "close", None)
+        if release is not None:
+            release()
         if reset is not None:
             reset()
+        # Clear keyd's layers unconditionally: a stuck button or repeating
+        # scroll/move is worse than a redundant reload.
         if close is not None:
             close()
+        toggle_caplock_led(False)
 
 
 def main():
+    global LED_ENABLED
     if "--stdin" in sys.argv:
+        LED_ENABLED = False                  # dry run: never touch /sys
         run(sys.stdin, DryRunMouse())        # test mode: feed fake listen lines
         return
+
+    # Force the indicator off before anything else: a previous monitor that
+    # died without cleanup may have left the capslock LED lit.
+    toggle_caplock_led(False)
 
     proc = subprocess.Popen(
         ["keyd", "listen"],
@@ -810,6 +1026,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        # Whatever the exit reason, the LED must not stay on.
+        toggle_caplock_led(False)
         # Distinguish "we stopped it" from "keyd listen died on its own".
         if proc.poll() is None:
             proc.terminate()

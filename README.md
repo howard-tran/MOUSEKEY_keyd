@@ -5,8 +5,7 @@ This project has 2 branches (2 folders):
 + `mouse_click`
   + Click and scroll are handled by the Function keys. Pointer movement stays on your trackpad.
 + `mouse_full`
-  + Same Function-key click and scroll as `mouse_click`, plus pointer movement on the arrow keys.
-  + Movement is a keyd toggle layer, switched on/off with `Alt+F1`.
+  + Same Function-key click and scroll as `mouse_click`, plus a `CapsLock`-TOGGLE mouse layer on the vim keys with full capslock LED support: the LED mirrors the mode state.
 
 ## Table of contents
 
@@ -25,6 +24,7 @@ This project has 2 branches (2 folders):
   - [`mouse_full` mode](#mouse_full-mode)
     - [Click and scroll](#click-and-scroll)
     - [Pointer movement](#pointer-movement)
+    - [Capslock LED](#capslock-led)
 - [Use CLIs](#useful-CLIs)
 - [Testing the listener without keyd](#testing-the-listener-without-keyd)
 - [Vibe coding specs](#vibe-coding-specs)
@@ -33,7 +33,7 @@ This project has 2 branches (2 folders):
 
 Each mode has a launcher that installs its keyd config, restarts keyd, and runs
 the monitor with `sudo`. Stop the monitor with `Ctrl+C`: on exit it resets the
-keyd config, so no layer is left toggled on.
+keyd config, so no layer or held key is left behind.
 
 ## `mouse_click`
 
@@ -58,21 +58,22 @@ Click and scroll on the Function keys; pointer movement stays on your trackpad.
 sudo ./mouse_full/keyd_monitor.sh
 ```
 
-Everything from `mouse_click`, plus pointer movement on the arrow keys.
+Everything from `mouse_click`, plus pointer movement: `CapsLock` TOGGLES the
+mouse mode (no holding) on the vim keys, and the capslock LED shows the state.
 
 | Key | Action |
 |-----|--------|
-| `F1` / `F2` | Left / right button - click on tap, drag while held |
-| `F3` / `F4` | Scroll down / up - repeats while held |
-| `Shift+F3` / `Shift+F4` | Scroll right / left - repeats while held |
-| `Alt+F1` | Toggle pointer movement layer on/off |
-| `Arrow keys` | Move pointer one step, repeats while held |
-| `Shift+Arrow` | Move pointer with the fast step |
-| `Shift+Ctrl+Arrow` | Move pointer with the huge step (3-5 steps full screen) |
+| `CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
+| `CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
+| `h` / `l` / `k` / `j` (mode on) | Move pointer, repeats while held (`k` up, `j` down) |
+| `u` / `i` / `o` / `p` (mode on) | Scroll left / down / up / right, repeats while held |
+| `-` / `=` (mode on) | Left / right button — click on tap, drag while held |
+| `0` (mode on) | Toggle the left button held down / released |
+| those keys (mode off) | Type themselves — letters, `-`/`=`, `0` |
 
-While the movement layer is on, the arrow keys move the pointer instead of the
-text caret. Two arrows held together move diagonally. The speed is picked from
-the modifiers held at key down and stays fixed for that hold.
+Two movement keys held together move diagonally. The step is picked from the
+modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays
+fixed for that hold.
 
 # Requirements
 
@@ -154,14 +155,13 @@ My approach: repeat move at the same pace, use modifier key (ctrl, shift) to inc
 
 ![Architecture: keyd.conf → keyd daemon → keyd_monitor.py → virtual mouse, with keyd reload on exit](docs/architecture.svg)
 
-The keyd config maps keys to named layers (`layer(L_F1)`, `toggle(MOUSE_ARROW)`, ...), but leaves every layer body empty. The Python monitor reads the `+NAME` / `-NAME` enter/exit lines from `keyd listen` and translates them into evdev events on one virtual mouse, so no `xdotool` is needed.
-
+The keyd config maps keys to named layers (`layer(L_F1)`, `layer(L_MOUSE)`, ...), but leaves every layer body empty. The Python monitor reads the `+NAME` / `-NAME` enter/exit lines from `keyd listen` and translates them into evdev events on one virtual mouse, so no `xdotool` is needed.
 
 ## File structure
 
 + `keyd.conf` - key bindings installed at `/etc/keyd/default.conf`.
 + `mouse_key.yaml` - tunables, loaded at startup by a small built-in YAML subset reader (no PyYAML).
-+ `reset.conf` - a blank keyd config. On exit the monitor writes it over `/etc/keyd/default.conf` and runs `keyd reload`, so no toggle layer can be left on (and the arrow keys swallowed) by a dead listener.
++ `reset.conf` - a blank keyd config. On exit the monitor writes it over `/etc/keyd/default.conf` and runs `keyd reload`, so no layer can be left held (and the arrow keys swallowed) by a dead listener.
 + `keyd_monitor.py` - the listener described below.
 + `keyd_monitor.sh` - installs `keyd.conf`, restarts keyd, and runs the monitor with `sudo`.
 
@@ -209,31 +209,57 @@ commented inline.
 
 ## `mouse_full` mode
 
-Same click and scroll as `mouse_click`, plus pointer movement.
+Same click and scroll idea as `mouse_click`, plus pointer movement — but the
+mouse mode is a `CapsLock` TOGGLE with capslock LED feedback.
+
+### The toggle machine
+
+The toggle lives in the MONITOR, not in keyd: `keyd.conf` binds
+`capslock = layer(L_MOUSE)` (a hold layer), and the listener converts its events
+into toggle semantics:
+
+```
++L_MOUSE  ->  already toggled on? turn OFF (release everything, LED off,
+              drop the MOUSE modifier)  : turn ON (LED on, set the MOUSE modifier)
+-L_MOUSE  ->  swallowed: the mode outlives the physical key -- that IS the toggle
+```
+
+keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, but every
+other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless,
+and the monitor's own modifier tracking (`VirtualMouse._mods`) is what drives
+mouse mode — so the swallowed `-L_MOUSE` costs nothing. `CapsLock` never types
+in this mode; the third press starts the next toggle cycle.
+
+When the mode toggles OFF: all held layers exit, both repeaters stop, and a
+sticky `0` left-button hold is released too (it survives its own key but not
+the mode).
 
 ### Click and scroll
 
-| Key | Action |
-|-----|--------|
-| `F1` | Left button - held while the key is held, released on key up |
-| `F2` | Right button - held while the key is held, released on key up |
-| `F3` | Scroll down - repeats while held |
-| `F4` | Scroll up - repeats while held |
-| `Shift+F3` | Scroll right - repeats while held |
-| `Shift+F4` | Scroll left - repeats while held |
+| Key (mode on) | Action |
+|---------------|--------|
+| `-` | Left button - held while the key is held, released on key up |
+| `=` | Right button - held while the key is held, released on key up |
+| `0` | Toggle the left button: press holds it, press again releases; released when the mode toggles off |
+| `u` / `i` / `o` / `p` | Scroll left / down / up / right - repeats while held |
 
 ### Pointer movement
 
-`Alt+F1` toggles the `MOUSE_ARROW` layer (left or right Alt; keyd binds right Alt as the `altgr` layer). While it is on, the arrow keys move the pointer instead of moving the text caret:
+The vim keys are always swallowed by keyd and handed to the listener. While the
+mode is toggled on (the `L_MOUSE` layer), they move the pointer instead of typing:
 
 | Key | Movement |
 |-----|----------|
-| `Left` | `x - dx` |
-| `Right` | `x + dx` |
-| `Down` | `y + dy` |
-| `Up` | `y - dy` |
+| `h` | `x - dx` |
+| `l` | `x + dx` |
+| `j` | `y + dy` |
+| `k` | `y - dy` |
 
 One step is sent on key down, then the movement repeats after a short delay while the key stays down. Holding two direction keys moves diagonally: each direction is its own repeat type, so their repeats run together.
+
+With the mode off, the listener re-emits the matching key, so typing behaves as
+usual (and the desktop's own auto-repeat applies while a key is held); `-`/`=`
+type as plain minus/equal and `0` types a plain 0.
 
 The step size is chosen from the modifier layers that are down at key down and stays fixed for the whole hold (press again to change speed):
 
@@ -241,9 +267,22 @@ The step size is chosen from the modifier layers that are down at key down and s
 |-----------------------|------|
 | none | `step_x` / `step_y` |
 | `Shift` | `fast_step_x` / `fast_step_y` |
-| `Shift+Ctrl` | `fastest_step_x` / `fastest_step_y` |
+| `Ctrl` (with or without `Shift`) | `fastest_step_x` / `fastest_step_y` |
 
 Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the same `scroll` block; the file is commented inline.
+
+### Capslock LED
+
+The capslock LED mirrors the toggle state. The monitor finds the capslock LEDs
+whose `device` resolves under `/devices/virtual/` (keyd's virtual keyboards) and
+writes `0`/`1` to their `brightness`, in parallel through a `ThreadPoolExecutor`.
+The kernel then mirrors the `EV_LED` event across all keyboards (input-leds), so
+the physical keyboard's light follows. `keyd` never emits a real capslock event
+(`CapsLock` is remapped to `layer(L_MOUSE)`), so nothing else fights for the LED.
+
+Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have
+left it on), on at toggle-on, off at toggle-off, off again in the exit path.
+Writing `/sys/class/leds` needs root — the launcher already runs `sudo`.
 
 # Testing the listener without keyd
 
@@ -253,10 +292,26 @@ Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the 
 printf '+L_F1\n-L_F1\n+L_S_F3\n' | ./mouse_click/keyd_monitor.py --stdin
 ```
 
-For `mouse_full`, add modifier and movement lines:
+For `mouse_full`, the toggle machine runs in dry mode (LED lines print as
+`[dry]`, `/sys` is untouched). The `-L_MOUSE` releases are swallowed and the
+second `+L_MOUSE` toggles off:
 
 ```sh
-printf '+MOUSE_ARROW\n+shift\n+L_left\n-L_left\n-shift\n-MOUSE_ARROW\n' \
+printf '+L_MOUSE\n+shift\n+L_left\n-L_left\n-shift\n-L_MOUSE\n+L_MOUSE\n' \
+  | ./mouse_full/keyd_monitor.py --stdin
+```
+
+The sticky `0` hold must come back released by the toggle-off:
+
+```sh
+printf '+L_MOUSE\n+L_BTN_LEFT_HOLD\n-L_BTN_LEFT_HOLD\n+L_MOUSE\n' \
+  | ./mouse_full/keyd_monitor.py --stdin
+```
+
+To check the type-through behaviour, omit `+L_MOUSE`:
+
+```sh
+printf '+L_left\n-L_left\n' \
   | ./mouse_full/keyd_monitor.py --stdin
 ```
 
