@@ -1,6 +1,7 @@
 # About
 
-This project has 2 branches (2 folders):
+A mouse emulator allow you to navigate mouse using the keyboard.
+This project built on keyd default socket listener, support 2 main mode (2 folders):
 
 + `mouse_click`
   + Click and scroll are handled by the Function keys. Pointer movement stays on your trackpad.
@@ -16,6 +17,7 @@ This project has 2 branches (2 folders):
   - [Acceleration formula](#acceleration-formula)
   - [My new approach](#my-new-approach)
 - [Requirements](#requirements)
+  - [(Optional) Laptop keyboard toggle on mouse_mode config](#optional-config-disable-laptop-keyboard-while-mouse_mode-one)
 - [Architecture](#architecture)
   - [File structure](#file-structure)
   - [Repeater](#repeater)
@@ -31,9 +33,7 @@ This project has 2 branches (2 folders):
 
 # How to use ?
 
-Each mode has a launcher that installs its keyd config, restarts keyd, and runs
-the monitor with `sudo`. Stop the monitor with `Ctrl+C`: on exit it resets the
-keyd config, so no layer or held key is left behind.
+Each mode has a launcher that installs its keyd config, restarts keyd, and runs the monitor with `sudo`. Stop the monitor with `Ctrl+C`. On exit it resets the keyd config, so no layer or held key is left behind.
 
 ## `mouse_click`
 
@@ -61,9 +61,7 @@ Keyboard layout
 sudo ./mouse_full/keyd_monitor.sh
 ```
 
-Everything from `mouse_click`, plus pointer movement: `CapsLock` TOGGLES the
-mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows
-the state.
+Everything from `mouse_click`, plus pointer movement: `CapsLock` TOGGLES the mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows the state.
 
 | Key | Action |
 |-----|--------|
@@ -76,9 +74,7 @@ the state.
 | `0` (mode on) | Toggle the left button held down / released |
 | those keys (mode off) | Type themselves — letters, arrows navigate, `-`/`=`, `0` |
 
-Two movement keys held together move diagonally. The step is picked from the
-modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays
-fixed for that hold.
+Two movement keys held together move diagonally. The step is picked from the modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays fixed for that hold.
 
 # Requirements
 
@@ -93,6 +89,29 @@ fixed for that hold.
   + <img src="./docs/image.png" width=600>
   <!-- + ![alt text](./docs/image.png) -->
 
+## (OPTIONAL) Config disable laptop keyboard while `mouse_mode` one
+
+I prefer using external keyboard so disabling my default desktop keyboard. If you disable your keyboard with udev rules under `/etc/udev/rules.d` and you have a keyd conf with `[ids] *` like `reset.conf` keyd will grasp that keyboard and activate it again. I can implement a cool toggle strategy, to disable the laptop keyboard while `mouse_mode` is on. Leave an udev rules to ignore laptop keyboard but default keyd conf set to `reset.conf`. Just exclude the laptop keyboard in your `mouse_mode` keyd config then the keyboard will be blocked by default desktop `udev` layer.
+
+`keyd.conf`
+```conf
+[ids]
+
+*
+
+-0001:0001
+
+[main]
+
+```
+
+The `0001:0001` always a built in laptop keyboard on nearly all linux system. The excluded keyboard will be handled by this X11 udev rules.
+
+`/etc/udev/rules.d/99-disable-internal-keyboard.rules`
+```conf
+ACTION=="add|change", ATTRS{name}=="AT Translated Set 2 keyboard", ENV{ID_INPUT_KEYBOARD}=="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+```
+
 # Why i made this ?
 
 I get lots of thing done using vim back then in college. Vim is cool but in professional work my stack have to be expanded, i need to use many tools to get the things done. Vim help me focus because i do not have to look at cursor all the time, but learning too much shortcuts + aesthetic setup also narrow me down to only using 1 tool. The balance of both word: mouse key.
@@ -100,6 +119,7 @@ I get lots of thing done using vim back then in college. Vim is cool but in prof
 ## Acceleration formula
 
 The default mouse key on OS move based on gradual acceleration. The longer your hold the faster the speed. The lenovo trackpoint offer similiar mechanism, the harder you press the faster pointer move.
+
 The acceleration formula on XFCE desktop
 ```py
 accel_delay = 3       # 3ms
@@ -209,19 +229,16 @@ event22  POINTER_SCROLL_WHEEL    +0.937s       vert 15.00/120.0* horiz 0.00/0.0 
 event22  POINTER_SCROLL_WHEEL    +2.882s       vert 15.00/120.0* horiz 0.00/0.0 (wheel)
 ```
 
-Timings and scroll speed live in `mouse_click/mouse_key.yaml`; the file is
-commented inline.
+Timings and scroll speed live in `mouse_click/mouse_key.yaml`; the file is commented inline.
 
 ## `mouse_full` mode
 
-Same click and scroll idea as `mouse_click`, plus pointer movement — but the
-mouse mode is a `CapsLock` TOGGLE with capslock LED feedback.
+Same click and scroll idea as `mouse_click`, plus pointer movement — but the mouse mode is a `CapsLock` TOGGLE with capslock LED feedback.
 
 ### The toggle machine
 
 The toggle lives in the MONITOR, not in keyd: `keyd.conf` binds
-`capslock = layer(L_MOUSE)` (a hold layer), and the listener converts its events
-into toggle semantics:
+`capslock = layer(L_MOUSE)` (a hold layer), and the listener converts its events into toggle semantics:
 
 ```
 +L_MOUSE  ->  already toggled on? turn OFF (release everything, LED off,
@@ -229,15 +246,9 @@ into toggle semantics:
 -L_MOUSE  ->  swallowed: the mode outlives the physical key -- that IS the toggle
 ```
 
-keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, but every
-other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless,
-and the monitor's own modifier tracking (`VirtualMouse._mods`) is what drives
-mouse mode — so the swallowed `-L_MOUSE` costs nothing. `CapsLock` never types
-in this mode; the third press starts the next toggle cycle.
+keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, but every other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless, and the monitor's own modifier tracking (`VirtualMouse._mods`) is what drives mouse mode — so the swallowed `-L_MOUSE` costs nothing. `CapsLock` never types in this mode; the third press starts the next toggle cycle.
 
-When the mode toggles OFF: all held layers exit, both repeaters stop, and a
-sticky `0` left-button hold is released too (it survives its own key but not
-the mode).
+When the mode toggles OFF: all held layers exit, both repeaters stop, and a sticky `0` left-button hold is released too (it survives its own key but not the mode).
 
 ### Click and scroll
 
@@ -250,9 +261,7 @@ the mode).
 
 ### Pointer movement
 
-The vim keys and the arrow keys are always swallowed by keyd and handed to the
-listener. While the mode is toggled on (the `L_MOUSE` layer), they move the
-pointer instead of typing / navigating:
+The vim keys and the arrow keys are always swallowed by keyd and handed to the listener. While the mode is toggled on (the `L_MOUSE` layer), they move the pointer instead of typing / navigating:
 
 | Key | Movement |
 |-----|----------|
@@ -263,10 +272,7 @@ pointer instead of typing / navigating:
 
 One step is sent on key down, then the movement repeats after a short delay while the key stays down. Holding two direction keys moves diagonally: each direction is its own repeat type, so their repeats run together. Arrows have repeat types of their own, so releasing `←` never cancels a held `h` (same direction, different keys).
 
-With the mode off, the listener re-emits the matching key, so typing behaves as
-usual and the arrow keys navigate as if keyd were not there (the desktop's own
-auto-repeat applies while a key is held); `-`/`=`
-type as plain minus/equal and `0` types a plain 0.
+With the mode off, the listener re-emits the matching key, so typing behaves as usual and the arrow keys navigate as if keyd were not there (the desktop's own auto-repeat applies while a key is held); `-`/`=` type as plain minus/equal and `0` types a plain 0.
 
 The step size is chosen from the modifier layers that are down at key down and stays fixed for the whole hold (press again to change speed):
 
@@ -280,15 +286,10 @@ Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the 
 
 ### Capslock LED
 
-The capslock LED mirrors the toggle state. The monitor finds the capslock LEDs
-whose `device` resolves under `/devices/virtual/` (keyd's virtual keyboards) and
-writes `0`/`1` to their `brightness`, in parallel through a `ThreadPoolExecutor`.
-The kernel then mirrors the `EV_LED` event across all keyboards (input-leds), so
-the physical keyboard's light follows. `keyd` never emits a real capslock event
-(`CapsLock` is remapped to `layer(L_MOUSE)`), so nothing else fights for the LED.
+The capslock LED mirrors the toggle state. The monitor finds the capslock LEDs whose `device` resolves under `/devices/virtual/` (keyd's virtual keyboards) and writes `0`/`1` to their `brightness`, in parallel through a `ThreadPoolExecutor`. The kernel then mirrors the `EV_LED` event across all keyboards (input-leds), so the physical keyboard's light follows. `keyd` never emits a real capslock event (`CapsLock` is remapped to `layer(L_MOUSE)`), so nothing else fights for the LED.
 
-Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have
-left it on), on at toggle-on, off at toggle-off, off again in the exit path.
+Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have left it on), on at toggle-on, off at toggle-off, off again in the exit path.
+
 Writing `/sys/class/leds` needs root — the launcher already runs `sudo`.
 
 # Testing the listener without keyd
@@ -299,9 +300,7 @@ Writing `/sys/class/leds` needs root — the launcher already runs `sudo`.
 printf '+L_F1\n-L_F1\n+L_S_F3\n' | ./mouse_click/keyd_monitor.py --stdin
 ```
 
-For `mouse_full`, the toggle machine runs in dry mode (LED lines print as
-`[dry]`, `/sys` is untouched). The `-L_MOUSE` releases are swallowed and the
-second `+L_MOUSE` toggles off:
+For `mouse_full`, the toggle machine runs in dry mode (LED lines print as `[dry]`, `/sys` is untouched). The `-L_MOUSE` releases are swallowed and the second `+L_MOUSE` toggles off:
 
 ```sh
 printf '+L_MOUSE\n+shift\n+L_left\n-L_left\n-shift\n-L_MOUSE\n+L_MOUSE\n' \
