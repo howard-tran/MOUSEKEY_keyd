@@ -3,14 +3,18 @@
 sudo -v
 cd "$(dirname "$0")" || exit 1
 
-RATE="5.0"
+RATE="1.0"
 while true; do
     echo "[ON] LED"
     ./on
-    xdotool key h
+    xdotool key shift
+    xdotool key ctrl
+    xdotool key alt
     sleep $RATE
     echo "[OFF] LED"
     ./off
-    xdotool key h
+    xdotool key shift
+    xdotool key ctrl
+    xdotool key alt
     sleep $RATE
 done

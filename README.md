@@ -6,7 +6,7 @@ This project built on keyd default socket listener, support 2 main mode (2 folde
 + `mouse_click`
   + Click and scroll are handled by the Function keys. Pointer movement stays on your trackpad.
 + `mouse_full`
-  + Same Function-key click and scroll as `mouse_click`, plus a `CapsLock`-TOGGLE mouse layer on the vim keys with full capslock LED support: the LED mirrors the mode state.
+  + Same Function-key click and scroll as `mouse_click`, plus an `Alt+CapsLock`-TOGGLE mouse layer on the vim keys with full capslock LED support: the LED mirrors the mode state.
 
 ## Table of contents
 
@@ -61,12 +61,13 @@ Keyboard layout
 sudo ./mouse_full/keyd_monitor.sh
 ```
 
-Everything from `mouse_click`, plus pointer movement: `CapsLock` TOGGLES the mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows the state.
+Everything from `mouse_click`, plus pointer movement: `Alt+CapsLock` TOGGLES the mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows the state.
 
 | Key | Action |
 |-----|--------|
-| `CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
-| `CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
+| `Alt+CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
+| `Alt+CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
+| `CapsLock` alone | Nothing (still swallowed — never caps-locks) |
 | `h` / `l` / `k` / `j` (mode on) | Move pointer, repeats while held (`k` up, `j` down) |
 | `arrows` (mode on) | Move pointer with the same steps as the vim keys |
 | `u` / `i` / `o` / `p` (mode on) | Scroll left / down / up / right, repeats while held |
@@ -189,6 +190,7 @@ The keyd config maps keys to named layers (`layer(L_F1)`, `layer(L_MOUSE)`, ...)
 + `reset.conf` - a blank keyd config. On exit the monitor writes it over `/etc/keyd/default.conf` and runs `keyd reload`, so no layer can be left held (and the arrow keys swallowed) by a dead listener.
 + `keyd_monitor.py` - the listener described below.
 + `keyd_monitor.sh` - installs `keyd.conf`, restarts keyd, and runs the monitor with `sudo`.
++ `caplock_led_on.cpp` / `caplock_led_off.cpp` - capslock LED helpers, compiled by the launcher to `bin/on` / `bin/off` and executed by the monitor (`mouse_full` only).
 
 ## Repeater
 
@@ -233,20 +235,19 @@ Timings and scroll speed live in `mouse_click/mouse_key.yaml`; the file is comme
 
 ## `mouse_full` mode
 
-Same click and scroll idea as `mouse_click`, plus pointer movement — but the mouse mode is a `CapsLock` TOGGLE with capslock LED feedback.
+Same click and scroll idea as `mouse_click`, plus pointer movement — but the mouse mode is an `Alt+CapsLock` TOGGLE with capslock LED feedback.
 
 ### The toggle machine
 
-The toggle lives in the MONITOR, not in keyd: `keyd.conf` binds
-`capslock = layer(L_MOUSE)` (a hold layer), and the listener converts its events into toggle semantics:
+The toggle lives mainly in the MONITOR, not in keyd: `keyd.conf` binds `capslock = layer(L_MOUSE)` (a hold layer), and the listener converts its events into toggle semantics — gated on Alt (or AltGr) being held, which keyd reports as plain `+alt` modifier lines the monitor tracks:
 
 ```
-+L_MOUSE  ->  already toggled on? turn OFF (release everything, LED off,
-              drop the MOUSE modifier)  : turn ON (LED on, set the MOUSE modifier)
--L_MOUSE  ->  swallowed: the mode outlives the physical key -- that IS the toggle
++L_MOUSE while alt/altgr down ->  already toggled on? turn OFF (release everything, LED off, drop the MOUSE modifier) : turn ON (LED on, set the MOUSE modifier)
++L_MOUSE without alt          ->  ignored: CapsLock alone is inert
+-L_MOUSE  ->  swallowed: the mode outlives the physical keys -- that IS the toggle
 ```
 
-keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, but every other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless, and the monitor's own modifier tracking (`VirtualMouse._mods`) is what drives mouse mode — so the swallowed `-L_MOUSE` costs nothing. `CapsLock` never types in this mode; the third press starts the next toggle cycle.
+keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, while every other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless. The monitor's own modifier tracking (`VirtualMouse._mods`) is what decide the other mouse layer's behavior, so the swallowed `-L_MOUSE` only to swallow the default system `CapsLock`. Which is my purpose anyway since Capslock is never used.
 
 When the mode toggles OFF: all held layers exit, both repeaters stop, and a sticky `0` left-button hold is released too (it survives its own key but not the mode).
 
@@ -286,11 +287,17 @@ Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the 
 
 ### Capslock LED
 
-The capslock LED mirrors the toggle state. The monitor finds the capslock LEDs whose `device` resolves under `/devices/virtual/` (keyd's virtual keyboards) and writes `0`/`1` to their `brightness`, in parallel through a `ThreadPoolExecutor`. The kernel then mirrors the `EV_LED` event across all keyboards (input-leds), so the physical keyboard's light follows. `keyd` never emits a real capslock event (`CapsLock` is remapped to `layer(L_MOUSE)`), so nothing else fights for the LED.
+The capslock LED mirrors the toggle state. The writing itself lives in two C++ helpers — `caplock_led_on.cpp` / `caplock_led_off.cpp` — which the launcher compiles to `bin/on` and `bin/off`; the Python `toggle_caplock_led()` just executes them. The helpers walk `/sys/class/leds` and write `1`/`0` to the `brightness` of every `*::capslock` LED (keyd's virtual keyboards plus any physical keyboard that accepts the write). The kernel also mirrors the `EV_LED` events across all keyboards (input-leds), so the physical keyboard's light follows. `keyd` never emits a real capslock event (`CapsLock` is remapped to
+`layer(L_MOUSE)`), so nothing else fights for the LED.
 
-Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have left it on), on at toggle-on, off at toggle-off, off again in the exit path.
+Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have
+left it on), on at toggle-on, off at toggle-off, off again in the exit path.
+A missing or failing helper (rc 1) is reported on stderr and never aborts the
+monitor.
 
-Writing `/sys/class/leds` needs root — the launcher already runs `sudo`.
+Writing `/sys/class/leds` needs root — the launcher already runs `sudo` (the
+deployment copy also installs `bin/{on,off}` next to `/usr/local/bin/keyd_monitor.py`,
+where the monitor looks for them).
 
 # Testing the listener without keyd
 
@@ -300,17 +307,17 @@ Writing `/sys/class/leds` needs root — the launcher already runs `sudo`.
 printf '+L_F1\n-L_F1\n+L_S_F3\n' | ./mouse_click/keyd_monitor.py --stdin
 ```
 
-For `mouse_full`, the toggle machine runs in dry mode (LED lines print as `[dry]`, `/sys` is untouched). The `-L_MOUSE` releases are swallowed and the second `+L_MOUSE` toggles off:
+For `mouse_full`, the toggle machine runs in dry mode (LED lines print as `[dry]`, `/sys` is untouched). The toggle only fires on `+L_MOUSE` while `alt` is held — the bare `+L_MOUSE` below must do nothing — and the second gated press toggles off:
 
 ```sh
-printf '+L_MOUSE\n+shift\n+L_left\n-L_left\n-shift\n-L_MOUSE\n+L_MOUSE\n' \
+printf '+L_MOUSE\n+alt\n+L_MOUSE\n+L_left\n-L_left\n+alt\n+L_MOUSE\n' \
   | ./mouse_full/keyd_monitor.py --stdin
 ```
 
 The sticky `0` hold must come back released by the toggle-off:
 
 ```sh
-printf '+L_MOUSE\n+L_BTN_LEFT_HOLD\n-L_BTN_LEFT_HOLD\n+L_MOUSE\n' \
+printf '+alt\n+L_MOUSE\n+L_BTN_LEFT_HOLD\n-L_BTN_LEFT_HOLD\n+alt\n+L_MOUSE\n' \
   | ./mouse_full/keyd_monitor.py --stdin
 ```
 

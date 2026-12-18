@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-keyd_monitor.py -- CapsLock-TOGGLE mouse layer with full capslock LED
+keyd_monitor.py -- Alt+CapsLock-TOGGLE mouse layer with full capslock LED
 support (prompt/caplock_mouselayer.py), driving a uinput virtual mouse.
 
-The mouse modifier is not held, it is TOGGLED:
+The mouse modifier is not held, it is TOGGLED -- and the toggle is gated
+on Alt/AltGr, so a stray CapsLock press never switches modes:
 
-    press CapsLock -> mouse mode ON   (capslock LED on)
-    press CapsLock -> mouse mode OFF  (capslock LED off, everything released)
+    press Alt+CapsLock -> mouse mode ON   (capslock LED on)
+    press Alt+CapsLock -> mouse mode OFF  (capslock LED off, everything released)
+    CapsLock alone     -> does nothing (still swallowed: no caps-locking)
 
 `keyd listen` streams layer changes from the keyd daemon (one line each,
 from keyd/src/daemon.c on_layer_change):
@@ -17,12 +19,14 @@ from keyd/src/daemon.c on_layer_change):
 
 The toggle lives in the MONITOR, not in keyd: keyd.conf keeps
 `capslock = layer(L_MOUSE)` (a hold layer) and the listener converts its
-events into toggle semantics:
+events into Alt-gated toggle semantics (the modifier layers arrive as
+plain `+alt` / `+altgr` listen lines tracked in VirtualMouse._mods):
 
-    +L_MOUSE  -> if already toggled on: turn OFF (release everything,
-                 LED off, drop the MOUSE modifier); else turn ON
-                 (LED on, set the MOUSE modifier)
-    -L_MOUSE  -> swallowed: the mode outlives the physical key
+    +L_MOUSE while alt/altgr down -> if already toggled on: turn OFF
+                 (release everything, LED off, drop the MOUSE modifier);
+                 else turn ON (LED on, set the MOUSE modifier)
+    +L_MOUSE without alt          -> ignored (CapsLock alone stays inert)
+    -L_MOUSE  -> swallowed either way: the mode outlives the physical keys
 
 Because keyd only keeps L_MOUSE active while CapsLock is physically held,
 and every other mouse layer (L_left, L_BTN_LEFT, ...) fires from [main]
@@ -32,7 +36,7 @@ what drives mouse mode -- the swallowed -L_MOUSE costs nothing.
 Bindings (keyd.conf):
 
     [main]
-    capslock= layer(L_MOUSE)         # toggle: the mouse mode switch
+    capslock= layer(L_MOUSE)         # Alt+CapsLock: the mouse mode switch
     0       = layer(L_BTN_LEFT_HOLD) # left button toggle (click to hold)
     minus   = layer(L_BTN_LEFT)      # left button  (tap = click)
     equal   = layer(L_BTN_RIGHT)     # right button
@@ -70,19 +74,21 @@ one detent) so repeat ticks of half a detent scroll smoothly.
 
 --- LED support -------------------------------------------------------------
 
-The capslock LED mirrors the mouse-mode toggle state. Writing the
-brightness file of a VIRTUAL device's capslock LED (/sys/class/leds/*capslock*
-whose device resolves under /devices/virtual/ -- keyd's virtual keyboards)
-makes the kernel mirror the EV_LED event across all keyboards
-(input-leds.c), so the physical keyboard's capslock light follows the mode.
-keyd never emits a real capslock event (CapsLock is remapped to
-layer(L_MOUSE)), so nothing else fights for the LED.
+The capslock LED mirrors the mouse-mode toggle state. The writing itself
+lives in two C++ helpers -- caplock_led_on.cpp / caplock_led_off.cpp,
+compiled by the launcher to bin/on / bin/off. toggle_caplock_led() simply
+executes them. The helpers walk /sys/class/leds and write "1"/"0" to the
+brightness file of every *::capslock LED (keyd's virtual keyboards and any
+physical keyboard that accepts the write); the kernel additionally mirrors
+the EV_LED events across all keyboards (input-leds.c), so the physical
+capslock light follows the mode. keyd never emits a real capslock event
+(CapsLock is remapped to layer(L_MOUSE)), so nothing else fights for the
+LED.
 
 Lifecycle: the LED is forced off at startup (a previous run that was
 kill -9'd may have left it on), on at toggle-on, off at toggle-off, and
-off in the exit path. The LED dirs are discovered once and cached;
-writes are dispatched in parallel through a ThreadPoolExecutor.
-Requires root for /sys/class/leds (the launcher runs sudo).
+off in the exit path. Requires root for /sys/class/leds (the launcher
+runs sudo).
 
 Tunables live in mouse_key.yaml next to this script (or in the current
 directory) and are read at startup through a small built-in YAML subset
@@ -122,14 +128,15 @@ the virtual mouse needs /dev/uinput, and the LED writes need
     sudo usermod -aG keyd,input $USER    # 'uinput' on some distros; re-login
 
 Test the parser without the daemon or /dev/uinput (dry run, no events
-sent, /sys untouched):
+sent, /sys untouched). The toggle only fires while alt is held, and a
+plain `+L_MOUSE` (no alt) must do nothing:
 
-    printf '+L_MOUSE\\n+L_left\\n-L_left\\n-L_MOUSE\\n+L_MOUSE\\n' \\
+    printf '+L_MOUSE\\n+alt\\n+L_MOUSE\\n+L_left\\n-L_left\\n+alt\\n+L_MOUSE\\n' \\
         | ./keyd_monitor.py --stdin
 
 The sticky `0` hold must come back released by the next toggle-off:
 
-    printf '+L_MOUSE\\n+L_BTN_LEFT_HOLD\\n-L_BTN_LEFT_HOLD\\n+L_MOUSE\\n' \\
+    printf '+alt\\n+L_MOUSE\\n+L_BTN_LEFT_HOLD\\n-L_BTN_LEFT_HOLD\\n+alt\\n+L_MOUSE\\n' \\
         | ./keyd_monitor.py --stdin
 """
 
@@ -140,7 +147,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -336,7 +342,8 @@ MOUSE_KEYS = {
     "scroll_down": e.KEY_I,
 }
 
-# Key whose layer is toggled into mouse mode (keyd.conf: capslock = layer(L_MOUSE)).
+# Physical key behind the L_MOUSE layer; the toggle only fires while Alt or
+# AltGr is held (keyd.conf: capslock = layer(L_MOUSE)).
 MOUSE_KEY = e.KEY_CAPSLOCK
 # Layers that hold a mouse button while the modifier is held.
 MOUSE_BUTTONS = {
@@ -352,9 +359,10 @@ MOUSE_SCROLLS = {
     "scroll_down",
 }
 
-# Layer bound to CapsLock (keyd.conf: capslock = layer(L_MOUSE)). While the
-# monitor has it toggled ON the vim keys move the pointer and scroll;
-# otherwise the matching key is re-emitted.
+# Layer bound to CapsLock (keyd.conf: capslock = layer(L_MOUSE)), toggled ON
+# and OFF by Alt+CapsLock in run(). While the monitor has it toggled on the
+# vim keys move the pointer and scroll; otherwise the matching key is
+# re-emitted.
 MOUSE_LAYER = "MOUSE"
 
 # Layers currently held down (movement/click/scroll). The mouse modifier is
@@ -374,68 +382,39 @@ CAPABILITIES = {
 
 # --- capslock LED (mouse-mode indicator) ------------------------------------
 
-# Set to False by --stdin dry runs so nothing touches /sys.
+# The LED is driven by two small C++ helpers: caplock_led_on.cpp and
+# caplock_led_off.cpp, compiled by keyd_monitor.sh to bin/on and bin/off
+# next to this script (the launcher copies them alongside the deployed
+# monitor too). The helpers write brightness on every /sys/class/leds
+# *::capslock device; this side only executes them.
+LED_BIN_DIR = Path(__file__).resolve().parent / "bin"
+
+# Set to False by --stdin dry runs so nothing is executed.
 LED_ENABLED = True
-# Discovered once, then reused for every toggle (list of LED class dirs).
-_led_dirs: list[Path] | None = None
-
-
-def _find_caplock_leds():
-    """Capslock LED dirs owned by virtual devices (keyd's virtual keyboards).
-
-    The physical devices' LEDs follow automatically: writing brightness on a
-    virtual device emits EV_LED on the input core, and input-leds mirrors it
-    to every keyboard. Only the virtual ones are written because the monitor
-    is the sole owner of that LED state (CapsLock is remapped away).
-    """
-    leds = Path("/sys/class/leds")
-    found = []
-    try:
-        for led in sorted(leds.glob("*capslock*")):
-            try:
-                device = (led / "device").resolve()
-            except OSError:
-                continue
-            if "/devices/virtual/" in str(device):
-                found.append(led)
-    except OSError:
-        pass
-    return found
 
 
 def toggle_caplock_led(state):
-    """Set every virtual capslock LED to `state` (True on, False off).
+    """Run bin/on (state True) or bin/off (state False). Returns the rc.
 
-    Writes are dispatched in parallel; each LED class is tiny and the
-    kernel mirrors EV_LED across keyboards, so the physical capslock light
-    follows. Returns 0 on success, 1 when no capslock LED was found.
+    The helpers need root for /sys/class/leds (the launcher runs the whole
+    monitor with sudo); each LED write emits EV_LED, which the kernel
+    mirrors across keyboards (input-leds), so the physical capslock light
+    follows the mouse-mode toggle. A failing helper (rc 1: not root, keyd
+    down) is reported on stderr and never aborts the monitor.
     """
-    global _led_dirs
     if not LED_ENABLED:
-        print(f"[dry] capslock led {'on' if state else 'off'}")
+        print(f"[dry] capslock led {'on' if state else 'off'} "
+              f"(bin/{'on' if state else 'off'})")
         return 0
-    if _led_dirs is None:
-        _led_dirs = _find_caplock_leds()
-        if not _led_dirs:
-            print("warning: no virtual capslock LED found; LED support off "
-                  "(check keyd created its virtual keyboard)",
-                  file=sys.stderr)
-            return 1
-    new_value = "1" if state else "0"
-
-    def toggle(led):
-        try:
-            (led / "brightness").write_text(new_value)
-        except OSError as exc:
-            print(f"cannot set capslock LED {led}: {exc}", file=sys.stderr)
-
-    for led in _led_dirs:
-        toggle(led)
-
-    # with ThreadPoolExecutor(max_workers=2) as executor:
-    #     for led in _led_dirs:
-    #         executor.submit(toggle, led)
-    return 0
+    binary = LED_BIN_DIR / ("on" if state else "off")
+    try:
+        return subprocess.run([str(binary)], check=False).returncode
+    except OSError as exc:
+        print(f"cannot run capslock LED helper {binary}: {exc} "
+              "(build it: g++ -O2 -o bin/on caplock_led_on.cpp && "
+              "g++ -O2 -o bin/off caplock_led_off.cpp)",
+              file=sys.stderr)
+        return 1
 
 
 def parse_line(line):
@@ -568,7 +547,7 @@ class VirtualMouse:
     """Thin wrapper around one uinput virtual mouse device.
 
     Mouse mode is a TOGGLE here: MOUSE_LAYER sits in self._mods between the
-    two CapsLock presses, and every mouse action keys off it.
+    two Alt+CapsLock presses, and every mouse action keys off it.
     """
 
     def __init__(self, ui):
@@ -581,6 +560,7 @@ class VirtualMouse:
         self._mouse_keys_down = set()          # keys held as buttons or letters
         self._mouse_used = False               # anything driven during this mode
 
+    def get_modifier(self): return self._mods
     def set_modifier(self, name, active):
         """Track a modifier layer so mouse actions pick the right behaviour."""
         if active:
@@ -756,8 +736,8 @@ class VirtualMouse:
         """CapsLock up: in toggle mode the release never types a key.
 
         Kept for the pseudocode's API: it delegates to the full layer
-        release. A bare CapsLock tap is *not* passed through as CapsLock --
-        the key is the mouse-mode switch now.
+        release. CapsLock is *not* passed through -- not bare (inert) and
+        not with Alt (that combo is the mouse-mode switch).
         """
         self.release_mouse_layer()
 
@@ -815,6 +795,8 @@ class DryRunMouse:
         else:
             self._mods.discard(name)
         print(f"[dry] modifier {name} {'on' if active else 'off'}")
+
+    def get_modifier(self): return self._mods
 
     def button_click_down(self, name, btn=e.BTN_LEFT):
         if MOUSE_LAYER in self._mods:
@@ -955,7 +937,7 @@ def on_layer_exit(mouse: VirtualMouse, name):
 
 
 def run(source, mouse: VirtualMouse):
-    """Drain keyd listen lines, converting the CapsLock hold into a toggle."""
+    """Drain keyd listen lines, toggling mouse mode on Alt+CapsLock."""
     global active_layers                       # to modify global var
     active_layers = set()                      # layers currently down
     toggle_layers = set()                      # layers toggled ON (monitor-side)
@@ -970,7 +952,9 @@ def run(source, mouse: VirtualMouse):
 
             # --- the mouse-mode toggle machine -----------------------------
             if name == MOUSE_LAYER:
-                if kind == "+":                # CapsLock pressed
+                alt_pressed = "alt" in mouse.get_modifier() \
+                    or "altgr" in mouse.get_modifier()
+                if kind == "+" and alt_pressed:                # CapsLock + alt pressed
                     if MOUSE_LAYER in toggle_layers:
                         # Second press: toggle mouse mode OFF. Release every
                         # held action first so nothing keeps repeating.
@@ -986,7 +970,9 @@ def run(source, mouse: VirtualMouse):
                         mouse.set_modifier(MOUSE_LAYER, True)
                         print(f"[action] +{name} -> toggle on (led on)")
                 # kind == '-' (CapsLock released) is swallowed on purpose:
-                # the mode outlives the physical key -- that IS the toggle.
+                # the mode outlives the physical keys -- that IS the toggle.
+                # A '+' while alt is NOT held falls through here too:
+                # CapsLock alone stays inert.
                 continue
 
             if name in MOD_LAYERS:             # shift/control/alt/altgr

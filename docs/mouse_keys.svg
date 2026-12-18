@@ -2,12 +2,13 @@
      viewBox="0 0 800 470" role="img" aria-labelledby="kb-title kb-desc">
   <title id="kb-title">mouse_full key map</title>
   <desc id="kb-desc">
-    Keyboard diagram with the mouse_full bindings highlighted: CapsLock
-    toggles the mouse mode and its LED mirrors it; 0 toggles a held left
-    button, minus is the left button, equal the right button; h l k j and
-    the arrow keys move the pointer (k up, j down); u i o p scroll left
-    down up right; Shift and Ctrl pick the fast and fastest step. With the
-    mode off those keys type themselves and the arrows navigate normally.
+    Keyboard diagram with the mouse_full bindings highlighted: Alt+CapsLock
+    toggles the mouse mode and the capslock LED mirrors it (CapsLock alone
+    is inert); 0 toggles a held left button, minus is the left button,
+    equal the right button; h l k j and the arrow keys move the pointer
+    (k up, j down); u i o p scroll left down up right; Shift and Ctrl pick
+    the fast and fastest step. With the mode off those keys type themselves
+    and the arrows navigate normally.
   </desc>
 
   <defs>
@@ -118,7 +119,7 @@
   <!-- row 5: modifiers + space -->
   <g>
     <rect class="mod" x="20"  y="272" width="74" height="44" rx="6"/><text class="wide" x="30" y="300">Ctrl</text>
-    <rect class="cap" x="100" y="272" width="60" height="44" rx="6"/><text class="wide" x="110" y="300">Alt</text>
+    <rect class="toggle" x="100" y="272" width="60" height="44" rx="6"/><text class="wide" x="110" y="300">Alt</text>
     <rect class="cap" x="166" y="272" width="60" height="44" rx="6"/><text class="wide" x="176" y="300">Win</text>
     <rect class="cap" x="232" y="272" width="330" height="44" rx="6"/>
   </g>
@@ -139,7 +140,7 @@
   <!-- legend -->
   <g transform="translate(20, 348)">
     <rect class="toggle" x="0" y="0" width="16" height="16" rx="3"/>
-    <text class="lg" x="24" y="13">CapsLock &#8211; toggle mouse mode on / off (mode state shown by the capslock LED)</text>
+    <text class="lg" x="24" y="13">Alt / AltGr + CapsLock &#8211; toggle mouse mode (CapsLock alone inert; capslock LED shows the mode)</text>
     <rect class="btn" x="0" y="24" width="16" height="16" rx="3"/>
     <text class="lg" x="24" y="37">0 &#8211; toggle a held left button &#183; - &#8211; left click / drag &#183; = &#8211; right click / drag</text>
     <rect class="move" x="0" y="48" width="16" height="16" rx="3"/>
