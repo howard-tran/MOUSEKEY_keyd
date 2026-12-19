@@ -3,16 +3,16 @@
 A mouse emulator allow you to navigate mouse using the keyboard.
 This project built on keyd default socket listener, support 2 main mode (2 folders):
 
-+ `mouse_click`
-  + Click and scroll are handled by the Function keys. Pointer movement stays on your trackpad.
 + `mouse_full`
   + Same Function-key click and scroll as `mouse_click`, plus an `Alt+CapsLock`-TOGGLE mouse layer on the vim keys with full capslock LED support: the LED mirrors the mode state.
++ `mouse_click`
+  + Click and scroll are handled by the Function keys. Pointer movement stays on your trackpad.
 
 ## Table of contents
 
 - [How to use ?](#how-to-use-)
-  - [`mouse_click`](#mouse_click)
   - [`mouse_full`](#mouse_full)
+  - [`mouse_click`](#mouse_click)  
 - [Why i made this ?](#why-i-made-this-)
   - [Acceleration formula](#acceleration-formula)
   - [My new approach](#my-new-approach)
@@ -22,11 +22,13 @@ This project built on keyd default socket listener, support 2 main mode (2 folde
   - [File structure](#file-structure)
   - [Repeater](#repeater)
 - [Mouse mode](#mouse-mode)
-  - [`mouse_click` mode](#mouse_click-mode)
   - [`mouse_full` mode](#mouse_full-mode)
     - [Click and scroll](#click-and-scroll)
+    - [The Alt+F1 click-arm](#the-altf1-click-arm)
     - [Pointer movement](#pointer-movement)
     - [Capslock LED](#capslock-led)
+    - [Disable built-in keyboard](#disable-built-in-keyboard)
+  - [`mouse_click` mode](#mouse_click-mode)  
 - [Use CLIs](#useful-CLIs)
 - [Testing the listener without keyd](#testing-the-listener-without-keyd)
 - [Vibe coding specs](#vibe-coding-specs)
@@ -34,6 +36,35 @@ This project built on keyd default socket listener, support 2 main mode (2 folde
 # How to use ?
 
 Each mode has a launcher that installs its keyd config, restarts keyd, and runs the monitor with `sudo`. Stop the monitor with `Ctrl+C`. On exit it resets the keyd config, so no layer or held key is left behind.
+
+`mouse_full`'s launcher takes one option: `--DKB=on|off` (default `off`) — `on` also disables the laptop's built-in keyboard (see [Disable built-in keyboard](#disable-built-in-keyboard)).
+
+## `mouse_full`
+
+Keyboard layout
+![](./docs/mouse_keys.svg)
+
+```sh
+sudo ./mouse_full/keyd_monitor.sh
+sudo ./mouse_full/keyd_monitor.sh --DKB=on    # + disable the built-in keyboard
+```
+
+Everything from `mouse_click`, plus pointer movement: `Alt+CapsLock` TOGGLES the mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows the state.
+
+| Key | Action |
+|-----|--------|
+| `Alt+CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
+| `Alt+CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
+| `CapsLock` alone | Nothing (still swallowed — never caps-locks) |
+| `h` / `l` / `k` / `j` (mode on) | Move pointer, repeats while held (`k` up, `j` down) |
+| `arrows` (mode on) | Move pointer with the same steps as the vim keys |
+| `u` / `i` / `o` / `p` (mode on) | Scroll left / down / up / right, repeats while held |
+| `[` / `]` (mode on) | Left / right button — click on tap, drag while held |
+| `\` (mode on) | Toggle the left button held down / released |
+| `Alt+F1` (any time) | Toggle the click-arm: armed, plain `F1`/`F2` = momentary left / right click; disarmed, they type themselves |
+| those keys (mode off) | Type themselves — letters, arrows navigate, `[`/`]`, `\` |
+
+Two movement keys held together move diagonally. The step is picked from the modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays fixed for that hold.
 
 ## `mouse_click`
 
@@ -52,31 +83,6 @@ Click and scroll on the Function keys; pointer movement stays on your trackpad.
 | `Shift+F3` | Scroll right, repeats while held |
 | `Shift+F4` | Scroll left, repeats while held |
 
-## `mouse_full`
-
-Keyboard layout
-![](./docs/mouse_keys.svg)
-
-```sh
-sudo ./mouse_full/keyd_monitor.sh
-```
-
-Everything from `mouse_click`, plus pointer movement: `Alt+CapsLock` TOGGLES the mouse mode (no holding) on the vim and arrow keys, and the capslock LED shows the state.
-
-| Key | Action |
-|-----|--------|
-| `Alt+CapsLock` (press) | Toggle mouse mode ON — capslock LED lights |
-| `Alt+CapsLock` (press again) | Toggle OFF — LED off, every hold/repeat released |
-| `CapsLock` alone | Nothing (still swallowed — never caps-locks) |
-| `h` / `l` / `k` / `j` (mode on) | Move pointer, repeats while held (`k` up, `j` down) |
-| `arrows` (mode on) | Move pointer with the same steps as the vim keys |
-| `u` / `i` / `o` / `p` (mode on) | Scroll left / down / up / right, repeats while held |
-| `-` / `=` (mode on) | Left / right button — click on tap, drag while held |
-| `0` (mode on) | Toggle the left button held down / released |
-| those keys (mode off) | Type themselves — letters, arrows navigate, `-`/`=`, `0` |
-
-Two movement keys held together move diagonally. The step is picked from the modifiers held at key down (`Shift` = fast, `Shift+Ctrl` = fastest) and stays fixed for that hold.
-
 # Requirements
 
 + Linux with [`keyd`](https://github.com/rvaiya/keyd) installed and running.
@@ -90,9 +96,21 @@ Two movement keys held together move diagonally. The step is picked from the mod
   + <img src="./docs/image.png" width=600>
   <!-- + ![alt text](./docs/image.png) -->
 
-## (OPTIONAL) Config disable laptop keyboard while `mouse_mode` one
+## (OPTIONAL) Setup: disable laptop keyboard while `mouse_mode` one
 
-I prefer using external keyboard so disabling my default desktop keyboard. If you disable your keyboard with udev rules under `/etc/udev/rules.d` and you have a keyd conf with `[ids] *` like `reset.conf` keyd will grasp that keyboard and activate it again. I can implement a cool toggle strategy, to disable the laptop keyboard while `mouse_mode` is on. Leave an udev rules to ignore laptop keyboard but default keyd conf set to `reset.conf`. Just exclude the laptop keyboard in your `mouse_mode` keyd config then the keyboard will be blocked by default desktop `udev` layer.
+I prefer using external keyboard putting on a laptop. So how to disable the keyboard while on the mouse mode ?
+
+Keyd layer in low level system
+```
+keyboard > evdev > keyd > libinput > desktop
+```
+
++ If you ignore your device in keyd conf the device will be handle by system's evdev via udev rules.
++ If you disable your keyboard with udev rules under `/etc/udev/rules.d` and you have a keyd conf with `[ids] *` like `reset.conf` keyd will grasp that keyboard and overwrite the libinput layer.
+
+From that mechanism i can implement a cool toggle strategy, to disable the laptop keyboard while `mouse_mode` is on.
+1. Leave an udev rules to ignore laptop keyboard.
+2. Default keyd conf set to `reset.conf`. Only exclude the laptop keyboard in `keyd.conf` then the keyboard will be blocked by default desktop `udev` layer.
 
 `keyd.conf`
 ```conf
@@ -111,6 +129,12 @@ The `0001:0001` always a built in laptop keyboard on nearly all linux system. Th
 `/etc/udev/rules.d/99-disable-internal-keyboard.rules`
 ```conf
 ACTION=="add|change", ATTRS{name}=="AT Translated Set 2 keyboard", ENV{ID_INPUT_KEYBOARD}=="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+```
+
+### Updated: CLI supported!
+
+```sh
+./mouse_full/keyd_monitor.sh --DKB=on
 ```
 
 # Why i made this ?
@@ -249,16 +273,24 @@ The toggle lives mainly in the MONITOR, not in keyd: `keyd.conf` binds `capslock
 
 keyd only keeps `L_MOUSE` active while `CapsLock` is physically held, while every other mouse layer (`L_left`, `L_BTN_LEFT`, ...) fires from `[main]` regardless. The monitor's own modifier tracking (`VirtualMouse._mods`) is what decide the other mouse layer's behavior, so the swallowed `-L_MOUSE` only to swallow the default system `CapsLock`. Which is my purpose anyway since Capslock is never used.
 
-When the mode toggles OFF: all held layers exit, both repeaters stop, and a sticky `0` left-button hold is released too (it survives its own key but not the mode).
+When the mode toggles OFF: all held layers exit, both repeaters stop, and a sticky `\` left-button hold is released too (it survives its own key but not the mode).
+
+### The Alt+F1 click-arm
+
+A second, independent toggle machine: `F1`'s layer (`L_F_left`) click-arm switch, armed/disarmed with `Alt+F1` (AltGr counts). While armed every plain `F1`/`F2` press is a momentary left/right button click (button down while held, up on release - tap = click, hold = drag). While unarmed, the keys type plain `F1`/`F2`. The arm consumes its own `+L_F_left` press *and* its paired `-L_F_left` release, so arming never leaks a stray button-up onto a sticky `\` hold. It has no LED and works independently of the mouse mode.
+
+Why another toggle machine ? sometimes i need to work on diagram i prefer to use my laptop touchpad for moving the mouse and scrolling while the keyboard for mouse button. I don't use mac so a window laptop touchpad do not offer great quality, the moving sensor often work but the tap often interfere with electric noise making the click jittering. Also this give someone who's not familiar with vim a minimal setup to start navigating without a mouse. Also when you need extra speed you'll need this mode.
 
 ### Click and scroll
 
 | Key (mode on) | Action |
 |---------------|--------|
-| `-` | Left button - held while the key is held, released on key up |
-| `=` | Right button - held while the key is held, released on key up |
-| `0` | Toggle the left button: press holds it, press again releases; released when the mode toggles off |
+| `[` | Left button - held while the key is held, released on key up |
+| `]` | Right button - held while the key is held, released on key up |
+| `\` | Toggle the left button: press holds it, press again releases; released when the mode toggles off |
 | `u` / `i` / `o` / `p` | Scroll left / down / up / right - repeats while held |
+
+When the click-arm is toggled on with `Alt+F1` (mode-independent), `F1`/`F2` also act as momentary left/right buttons; unarmed they type F1/F2.
 
 ### Pointer movement
 
@@ -273,7 +305,7 @@ The vim keys and the arrow keys are always swallowed by keyd and handed to the l
 
 One step is sent on key down, then the movement repeats after a short delay while the key stays down. Holding two direction keys moves diagonally: each direction is its own repeat type, so their repeats run together. Arrows have repeat types of their own, so releasing `←` never cancels a held `h` (same direction, different keys).
 
-With the mode off, the listener re-emits the matching key, so typing behaves as usual and the arrow keys navigate as if keyd were not there (the desktop's own auto-repeat applies while a key is held); `-`/`=` type as plain minus/equal and `0` types a plain 0.
+With the mode off, the listener re-emits the matching key, so typing behaves as usual and the arrow keys navigate as if keyd were not there (the desktop's own auto-repeat applies while a key is held); `[`/`]` type as plain brackets and `\` types a plain backslash (unarmed `F1`/`F2` type themselves too).
 
 The step size is chosen from the modifier layers that are down at key down and stays fixed for the whole hold (press again to change speed):
 
@@ -287,17 +319,26 @@ Step sizes and repeat timings live in `mouse_full/mouse_key.yaml` alongside the 
 
 ### Capslock LED
 
-The capslock LED mirrors the toggle state. The writing itself lives in two C++ helpers — `caplock_led_on.cpp` / `caplock_led_off.cpp` — which the launcher compiles to `bin/on` and `bin/off`; the Python `toggle_caplock_led()` just executes them. The helpers walk `/sys/class/leds` and write `1`/`0` to the `brightness` of every `*::capslock` LED (keyd's virtual keyboards plus any physical keyboard that accepts the write). The kernel also mirrors the `EV_LED` events across all keyboards (input-leds), so the physical keyboard's light follows. `keyd` never emits a real capslock event (`CapsLock` is remapped to
-`layer(L_MOUSE)`), so nothing else fights for the LED.
+The capslock LED mirrors the toggle state. The writing itself lives in two C++ helpers — `caplock_led_on.cpp` / `caplock_led_off.cpp` — which the launcher compiles to `bin/on` and `bin/off`; the Python `toggle_caplock_led()` just executes them. The helpers walk `/sys/class/leds` and write `1`/`0` to the `brightness` of every `*::capslock` LED (keyd's virtual keyboards plus any physical keyboard that accepts the write). The kernel also mirrors the `EV_LED` events across all keyboards (input-leds), so the physical keyboard's light follows. `keyd` never emits a real capslock event (`CapsLock` is remapped to `layer(L_MOUSE)`), so nothing else fights for the LED.
 
-Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have
-left it on), on at toggle-on, off at toggle-off, off again in the exit path.
-A missing or failing helper (rc 1) is reported on stderr and never aborts the
-monitor.
+Full lifecycle: LED forced off at startup (a `kill -9`'d previous run may have left it on), on at toggle-on, off at toggle-off, off again in the exit path.
 
-Writing `/sys/class/leds` needs root — the launcher already runs `sudo` (the
-deployment copy also installs `bin/{on,off}` next to `/usr/local/bin/keyd_monitor.py`,
-where the monitor looks for them).
+A missing or failing helper (rc 1) is reported on stderr and never aborts the monitor.
+
+Writing `/sys/class/leds` needs root — the launcher already runs `sudo` (the deployment copy also installs `bin/{on,off}` next to `/usr/local/bin/keyd_monitor.py`, where the monitor looks for them).
+
+### Why Alt-Caplock instead of standalone Caplock ?
+
+A standalone Caplock led toggle do not work properly without some key pressed. Normally the Caplock press itself toggle the led state, since we change the led state using code we need another keypress to let the keyboard sync with the new led state. So the solution ? press a modifier before Caplock.
+
+### Disable built-in keyboard
+
+`./mouse_full/keyd_monitor.sh --DKB=on` disables the laptop's built-in keyboard so only the external keyboard is used. It does two things:
+
++ Installs `disable_builtin.rules` as `/etc/udev/rules.d/99-disable-internal-keyboard.rules` and reloads/triggers udev — the rule matches the built-in device (`AT Translated Set 2 keyboard`) and sets `LIBINPUT_IGNORE_DEVICE=1`, so libinput (the desktop's input path) drops it.
++ Uncomments `-0001:0001` in the **installed** `/etc/keyd/default.conf` (the repo `keyd.conf` keeps `# -0001:0001`). libinput does not feed keyd - keyd reads evdev directly — so without this line keyd would still process the built-in keyboard's layer events. Together the two cover desktop and layers.
+
+`--DKB=off` (also the default with no argument) reverses everything: removes the rule, reloads/triggers udev so libinput picks the keyboard back up, and installs the config with the exclusion still commented.
 
 # Testing the listener without keyd
 
@@ -314,7 +355,7 @@ printf '+L_MOUSE\n+alt\n+L_MOUSE\n+L_left\n-L_left\n+alt\n+L_MOUSE\n' \
   | ./mouse_full/keyd_monitor.py --stdin
 ```
 
-The sticky `0` hold must come back released by the toggle-off:
+The sticky `\` hold must come back released by the toggle-off:
 
 ```sh
 printf '+alt\n+L_MOUSE\n+L_BTN_LEFT_HOLD\n-L_BTN_LEFT_HOLD\n+alt\n+L_MOUSE\n' \

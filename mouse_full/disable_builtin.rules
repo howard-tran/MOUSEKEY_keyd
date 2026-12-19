@@ -1,0 +1,12 @@
+# 99-disable-internal-keyboard.rules -- hide the laptop's built-in keyboard.
+# Installed by: ./keyd_monitor.sh --DKB=on   (copied to /etc/udev/rules.d/)
+# Removed by:   ./keyd_monitor.sh --DKB=off  (reload + trigger re-adds it)
+#
+# The built-in keyboard is "AT Translated Set 2 keyboard" (i8042/serio0,
+# keyd id 0001:0001). LIBINPUT_IGNORE_DEVICE makes libinput (X11/Wayland,
+# GNOME/KDE) skip it entirely. libinput does not feed keyd though -- keyd
+# reads evdev directly -- so the launcher ALSO uncomments `-0001:0001` in
+# the installed keyd.conf, covering the keyd side. Together the built-in
+# keyboard is silent for both the desktop and the layers.
+
+ACTION=="add|change", ATTRS{name}=="AT Translated Set 2 keyboard", ENV{ID_INPUT_KEYBOARD}=="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"

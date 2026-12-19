@@ -36,30 +36,38 @@ what drives mouse mode -- the swallowed -L_MOUSE costs nothing.
 Bindings (keyd.conf):
 
     [main]
-    capslock= layer(L_MOUSE)         # Alt+CapsLock: the mouse mode switch
-    0       = layer(L_BTN_LEFT_HOLD) # left button toggle (click to hold)
-    minus   = layer(L_BTN_LEFT)      # left button  (tap = click)
-    equal   = layer(L_BTN_RIGHT)     # right button
-    h/l/k/j = layer(L_left/...)      # always swallowed, re-emitted below
-    arrows  = layer(L_arrow_...)     # swallowed too: move in mode, else type
-    u/i/o/p = layer(L_scroll_...)    # scroll cluster
+    capslock    = layer(L_MOUSE)         # Alt+CapsLock: the mouse mode switch
+    backslash   = layer(L_BTN_LEFT_HOLD) # left button toggle (click to hold)
+    [           = layer(L_BTN_LEFT)      # left button  (tap = click)
+    ]           = layer(L_BTN_RIGHT)     # right button
+    f1 / f2     = layer(L_F_left/F_right)# Alt+F1 arms; then F1/F2 click
+    h/l/k/j     = layer(L_left/...)      # always swallowed, re-emitted below
+    arrows      = layer(L_arrow_...)     # swallowed too: move in mode, else type
+    u/i/o/p     = layer(L_scroll_...)    # scroll cluster
 
 With mouse mode ON (toggled):
 
-    minus held -> left button down, release -> left button up (tap=click,
+    [ held     -> left button down, release -> left button up (tap=click,
                   hold=drag)
-    equal held -> right button down/up
-    0          -> toggle: first press holds the left button down, the next
+    ] held     -> right button down/up
+    \\         -> toggle: first press holds the left button down, the next
                   press releases it; the hold survives layer exit but is
                   released when mouse mode toggles OFF
     h/l/k/j    -> move the pointer (one step, then repeat while held)
     arrows     -> move the pointer with the same steps as h/l/k/j
     u/i/o/p    -> scroll left/down/up/right (one notch, then repeat)
 
+Click-arm layer (independent of the mouse mode):
+
+    Alt+F1     -> toggle: arm/disarm F1/F2 as mouse buttons
+    F1 (armed) -> left button down while held, up on release (tap = click)
+    F2 (armed) -> right button down/up
+    F1/F2 unarmed -> type plain F1/F2
+
 With mouse mode OFF the swallowed keys re-emit their physical key
 (MOUSE_KEYS): h/l/k/j/u/i/o/p type letters, arrows navigate as usual
-(the desktop's own auto-repeat applies while held), -/= act as plain
-minus/equal, and 0 taps a plain 0.
+(the desktop's own auto-repeat applies while held), [ ] type plain
+brackets, \\ taps a plain backslash, and unarmed F1/F2 type themselves.
 
 Each direction is its own repeat type, so holding two movement keys moves
 diagonally. The step is chosen from the modifiers down at key down and
@@ -134,7 +142,7 @@ plain `+L_MOUSE` (no alt) must do nothing:
     printf '+L_MOUSE\\n+alt\\n+L_MOUSE\\n+L_left\\n-L_left\\n+alt\\n+L_MOUSE\\n' \\
         | ./keyd_monitor.py --stdin
 
-The sticky `0` hold must come back released by the next toggle-off:
+The sticky `\\` hold must come back released by the next toggle-off:
 
     printf '+alt\\n+L_MOUSE\\n+L_BTN_LEFT_HOLD\\n-L_BTN_LEFT_HOLD\\n+alt\\n+L_MOUSE\\n' \\
         | ./keyd_monitor.py --stdin
@@ -319,37 +327,49 @@ MOD_LAYERS = {"shift", "control", "MOUSE", "alt", "altgr"}
 MOVE_REPEAT_DELAY = float(_need(_move, "repeat_delay"))
 MOVE_REPEAT_INTERVAL = float(_need(_move, "repeat_interval"))
 
-# Physical key re-emitted for a swallowed layer when the mouse mode is not
-# toggled on, so the key types itself instead of driving the pointer (vim
-# layout: k up, j down; u/i/o/p scroll; -/= type as plain minus/equal;
-# BTN_LEFT_HOLD (0) types a plain 0 outside mouse mode; arrow_* re-emit as
-# the real arrow keys, so navigation keeps working when the mode is off).
+# Physical key re-emitted for a swallowed layer when its gate mode is not
+# toggled on, so the key types itself instead of driving the mouse (vim
+# layout: k up, j down; u/i/o/p scroll; [ ] type as plain brackets;
+# BTN_LEFT_HOLD (\) types a plain backslash outside mouse mode; F_left/
+# F_right type plain F1/F2 until Alt+F1 arms them; arrow_* re-emit as the
+# real arrow keys, so navigation keeps working when the mode is off).
 MOUSE_KEYS = {
-    "BTN_LEFT_HOLD": e.KEY_0,
-    "BTN_LEFT":    e.KEY_MINUS,
-    "BTN_RIGHT":   e.KEY_EQUAL,
-    "left":        e.KEY_H,
-    "right":       e.KEY_L,
-    "up":          e.KEY_K,
-    "down":        e.KEY_J,
-    "arrow_left":  e.KEY_LEFT,
-    "arrow_right": e.KEY_RIGHT,
-    "arrow_up":    e.KEY_UP,
-    "arrow_down":  e.KEY_DOWN,
-    "scroll_left": e.KEY_U,
-    "scroll_right": e.KEY_P,
-    "scroll_up":   e.KEY_O,
-    "scroll_down": e.KEY_I,
+    "BTN_LEFT_HOLD":    e.KEY_BACKSLASH,
+    "BTN_LEFT":         e.KEY_LEFTBRACE,
+    "BTN_RIGHT":        e.KEY_RIGHTBRACE,
+    "F_left":           e.KEY_F1,
+    "F_right":          e.KEY_F2,
+    "left":             e.KEY_H,
+    "right":            e.KEY_L,
+    "up":               e.KEY_K,
+    "down":             e.KEY_J,
+    "arrow_left":       e.KEY_LEFT,
+    "arrow_right":      e.KEY_RIGHT,
+    "arrow_up":         e.KEY_UP,
+    "arrow_down":       e.KEY_DOWN,
+    "scroll_left":      e.KEY_U,
+    "scroll_right":     e.KEY_P,
+    "scroll_up":        e.KEY_O,
+    "scroll_down":      e.KEY_I,
 }
 
 # Physical key behind the L_MOUSE layer; the toggle only fires while Alt or
 # AltGr is held (keyd.conf: capslock = layer(L_MOUSE)).
 MOUSE_KEY = e.KEY_CAPSLOCK
-# Layers that hold a mouse button while the modifier is held.
+# Layers that hold a mouse button while their gate layer is active:
+# BTN_LEFT/BTN_RIGHT while MOUSE_LAYER (Alt+CapsLock mode) is on, F_left/
+# F_right while MOUSE_CLICK_LAYER (Alt+F1 armed) is on.
 MOUSE_BUTTONS = {
     "BTN_LEFT": e.BTN_LEFT,
     "BTN_RIGHT": e.BTN_RIGHT,
+    "F_left": e.BTN_LEFT,
+    "F_right": e.BTN_RIGHT,
 }
+
+# F1's layer doubles as the click-arm switch: Alt+F1 toggles it (run()'s
+# second toggle machine), and while it is armed every F1/F2 press is a
+# momentary left/right button click (button_down's layer gate).
+MOUSE_CLICK_LAYER = "F_left"
 
 # Layers that keep scrolling while the key is held (the u/i/o/p cluster).
 MOUSE_SCROLLS = {
@@ -372,6 +392,8 @@ active_layers: set[str] = set()
 CAPABILITIES = {
     e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE,
                e.KEY_0, e.KEY_1, e.KEY_MINUS, e.KEY_EQUAL,
+               e.KEY_BACKSLASH, e.KEY_LEFTBRACE, e.KEY_RIGHTBRACE,
+               e.KEY_F1, e.KEY_F2,
                e.KEY_H, e.KEY_L, e.KEY_K, e.KEY_J,
                e.KEY_U, e.KEY_I, e.KEY_O, e.KEY_P,
                e.KEY_LEFT, e.KEY_RIGHT, e.KEY_UP, e.KEY_DOWN],
@@ -587,9 +609,10 @@ class VirtualMouse:
     def button_click_down(self, name, btn=e.BTN_LEFT):
         """Toggle the real button: first call presses, next releases.
 
-        Special case for the BTN_LEFT_HOLD layer (keyd.conf: 0): the layer
-        exit deliberately does NOT undo this -- the hold outlives the key.
-        Outside mouse mode the key types itself (a plain 0 tap) instead.
+        Special case for the BTN_LEFT_HOLD layer (keyd.conf: backslash):
+        the layer exit deliberately does NOT undo this -- the hold outlives
+        the key. Outside mouse mode the key types itself (a plain
+        backslash tap) instead.
         A sticky hold is released when mouse mode toggles off
         (release_mouse_layer).
         """
@@ -607,9 +630,13 @@ class VirtualMouse:
             self._emit(e.EV_KEY, MOUSE_KEYS[name], 1)   # tap the plain key
             self._emit(e.EV_KEY, MOUSE_KEYS[name], 0)
 
-    def button_down(self, name, btn=e.BTN_LEFT):
-        """Mouse mode on: press the real button; otherwise type the key."""
-        if MOUSE_LAYER in self._mods:
+    def button_down(self, name, btn=e.BTN_LEFT, layer=MOUSE_LAYER):
+        """Gate layer on: press the real button; otherwise type the key.
+
+        layer=MOUSE_LAYER for the vim-mode click keys ([ ]), layer=
+        MOUSE_CLICK_LAYER for F1/F2 (armed by Alt+F1).
+        """
+        if layer in self._mods:
             self._mouse_used = True
             self._emit(e.EV_KEY, btn, 1)   # press
         else:
@@ -811,8 +838,8 @@ class DryRunMouse:
             self._mouse_keys_down.discard(name)
             print(f"[dry] key {name} tap (code {MOUSE_KEYS[name]})")
 
-    def button_down(self, name, btn=e.BTN_LEFT):
-        if MOUSE_LAYER in self._mods:
+    def button_down(self, name, btn=e.BTN_LEFT, layer=MOUSE_LAYER):
+        if layer in self._mods:
             self._mouse_used = True
             print(f"[dry] button down btn={btn}")
         else:
@@ -898,6 +925,18 @@ def on_layer_enter(mouse: VirtualMouse, name):
     elif name == "BTN_RIGHT":
         mouse.button_down(name, e.BTN_RIGHT)
         return "right button down"
+    elif name == "F_left":
+        # Gated on the Alt+F1 click-arm toggle, not on MOUSE_LAYER:
+        # armed -> F1 press clicks the left button down; disarmed -> F1
+        # types itself. (The Alt+F1 combo itself never reaches here:
+        # run()'s toggle machine consumes it.)
+        mouse.button_down(name, e.BTN_LEFT, MOUSE_CLICK_LAYER)
+        return "f1 left button down" if MOUSE_CLICK_LAYER in mouse._mods \
+            else "f1 typed"
+    elif name == "F_right":
+        mouse.button_down(name, e.BTN_RIGHT, MOUSE_CLICK_LAYER)
+        return "f2 right button down" if MOUSE_CLICK_LAYER in mouse._mods \
+            else "f2 typed"
     elif name == "BTN_LEFT_HOLD":
         # Special case: click once to hold the left button, click again to
         # release. on_layer_exit must not undo the toggle.
@@ -926,7 +965,8 @@ def on_layer_exit(mouse: VirtualMouse, name):
     btn = MOUSE_BUTTONS.get(name)
     if btn is not None:
         mouse.button_up(name, btn)
-        return "left button up" if name == "BTN_LEFT" else "right button up"
+        # btn (not name) picks the label: BTN_LEFT/F_left share BTN_LEFT.
+        return "left button up" if btn == e.BTN_LEFT else "right button up"
     if name in MOUSE_SCROLLS:
         mouse.scroll_release(name)
         return "scroll stop"
@@ -937,10 +977,12 @@ def on_layer_exit(mouse: VirtualMouse, name):
 
 
 def run(source, mouse: VirtualMouse):
-    """Drain keyd listen lines, toggling mouse mode on Alt+CapsLock."""
+    """Drain keyd listen lines: Alt+CapsLock toggles mouse mode,
+    Alt+F1 toggles the F1/F2 click-arm."""
     global active_layers                       # to modify global var
     active_layers = set()                      # layers currently down
     toggle_layers = set()                      # layers toggled ON (monitor-side)
+    consumed_presses = set()                   # + swallowed, so is their -
 
     try:
         for line in source:
@@ -950,10 +992,11 @@ def run(source, mouse: VirtualMouse):
                 continue
             kind, name = ev
 
+            alt_pressed = "alt" in mouse.get_modifier() \
+                or "altgr" in mouse.get_modifier()
+
             # --- the mouse-mode toggle machine -----------------------------
             if name == MOUSE_LAYER:
-                alt_pressed = "alt" in mouse.get_modifier() \
-                    or "altgr" in mouse.get_modifier()
                 if kind == "+" and alt_pressed:                # CapsLock + alt pressed
                     if MOUSE_LAYER in toggle_layers:
                         # Second press: toggle mouse mode OFF. Release every
@@ -974,6 +1017,31 @@ def run(source, mouse: VirtualMouse):
                 # A '+' while alt is NOT held falls through here too:
                 # CapsLock alone stays inert.
                 continue
+
+            # --- the Alt+F1 click-arm toggle machine -----------------------
+            if name == MOUSE_CLICK_LAYER:
+                if kind == "+" and alt_pressed:
+                    # Alt+F1 arms: from then on every plain F1/F2 press is a
+                    # momentary left/right button click (on_layer_enter's
+                    # gate). A second Alt+F1 disarms. No LED state involved.
+                    if MOUSE_CLICK_LAYER in toggle_layers:
+                        toggle_layers.discard(MOUSE_CLICK_LAYER)
+                        mouse.set_modifier(MOUSE_CLICK_LAYER, False)
+                        print(f"[action] +{name} -> clicks disarmed")
+                    else:
+                        toggle_layers.add(MOUSE_CLICK_LAYER)
+                        mouse.set_modifier(MOUSE_CLICK_LAYER, True)
+                        print(f"[action] +{name} -> clicks armed")
+                    # Its paired - must be swallowed too: this F1 hold never
+                    # entered the button path, and releasing it here could
+                    # knock loose a sticky \ (BTN_LEFT_HOLD) press.
+                    consumed_presses.add(name)
+                    continue
+                if kind == "-" and name in consumed_presses:
+                    consumed_presses.discard(name)
+                    continue
+                # F1 without alt falls through to the normal layer dispatch:
+                # armed -> button click, disarmed -> plain F1 typing.
 
             if name in MOD_LAYERS:             # shift/control/alt/altgr
                 mouse.set_modifier(name, kind == "+")
